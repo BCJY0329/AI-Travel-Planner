@@ -1,4 +1,70 @@
-# Session handover — 2026-11-16 (DECISIONS 074 settled, not built; next: build it)
+# Session handover — 2026-12-05 (DECISIONS 074 A–C, 075–078 built; next: the user's app check, then decide D)
+
+## ▶ Start here
+
+1. **The user checks everything in the running app.** First restart the backend (new routes and models: `POST /lemon/legs`, `hotel`, `hotel_options`, `set_hotel`, `plan_destination`). Then hot-restart the app and plan a **new** trip, because older plans have no hotel. Check:
+   - **A, travel (DECISIONS 074 A / 075):** a travel row between each pair of stops, with walking / taxi / bus-subway estimates. Walking is tagged by Lemon under 2 km, there's an "Other ways" list, and an "all times are estimates" note.
+   - **B, reachability (076):** a warning box when a hop can't be made in time, "Fix this day", and Lemon's message when times clash.
+   - **C, moving stops (077):** drag within a day, ⋮ → Move to…, the Undo bar, and "move stop 2 from day 1 to day 3" in the chat. Rows must never show the old order's travel times while the new ones load; that was fixed after the user's report.
+   - **Hotel (078):** the "Start of the day" row with the hotel, the travel rows out and back, the "Back to <hotel>" row, the ✎ Change hotel dialog with Undo, and "we're staying at <hotel> on days 2 and 3" in the chat.
+
+   Fix whatever the user finds.
+2. **Then decide D, the map, with the user.** It's still open, and the user said to discuss it next. Google is ruled out entirely: no Google services and nothing billed (DECISIONS 075). The `google_maps_flutter` authorization in 074 is therefore void. The options to put to the user:
+   - an OpenStreetMap-based map package, which needs their approval as a new dependency, with tiles that are free and need no key;
+   - or no embedded map, only an "Open in maps" link per stop.
+
+   Settle the design with the user, then present a full plan and wait for the go-ahead (memory rule).
+3. **Deferred by the user (don't start unasked):**
+   - **KI-41, meals at a set place.** A meal with no set place sits between two stops, and its travel row times only the direct trip. The user: "we'll hold specific restaurant or cafe places for after". The options discussed are in TASKS; nothing is chosen.
+   - **Phase 3 leftovers:** the phase 3 app check, the Osaka re-run (KI-37), the fifth-run retest, and Scripts 1–4 and 6–9 (2026-11-08 handover below).
+   - **Phase 4 (videos):** after D.
+
+## State of the work
+
+- **Tests:** backend 297 of 297 offline, frontend 249 of 249, `flutter analyze` clean, `flutter build web` passes.
+- **Not run:**
+  - any of A, B, C or the hotel in the running app;
+  - live Geoapify routing (`approximated_transit` has never been called live);
+  - a live `fix_day`, `move_stop` or `set_hotel` from a real model;
+  - a live hotel search or hotel lookup by name.
+- **Live calls by mistake (2026-12-04):** one backend test run hit the real Geoapify Places hotel search before `hotel_pick._search` was stubbed. It's on the free tier and no key was printed. The user has been told. It's stubbed now in `tests/test_auto_provider.py`, and new network code needs the same treatment (CLAUDE.md).
+- **Open limits:**
+  - KI-39: travel estimates;
+  - KI-40: moving stops;
+  - KI-41: meals, deferred;
+  - KI-42: hotels. There are no prices or ratings. One hotel is suggested for the whole trip, nearest the middle of its confirmed places. It isn't re-picked after moves or edits. A chat hotel is matched by name.
+- **Git:** the last commit is `e5bb2b0`. Everything since is uncommitted: 074 A–C, 075–078, the new files listed below and all doc updates. **Commit only when the user asks.**
+
+## What was built since 2026-11-16 (all on 2026-12-04)
+
+- **075:** no Google. Routing stays on Geoapify, and bus/subway is an estimate with no stations or lines.
+- **074 A:** `POST /lemon/legs` (`services/travel_legs.py`, `models/legs.py`), travel rows in the itinerary.
+- **076 (074 B):** `services/reachability.py`. Plan and day `warnings`; walking first under 2 km; a 60 km/h estimate; a `fix_day` edit; one auto-fix per far day within the plan's remaining cap; a "go ahead or regenerate later" message for time clashes.
+- **077 (074 C):**
+  - Moving stops within a day: drag, or Move to….
+  - Across days, through the chat (`move_stop`).
+  - Undo.
+  - The app handles moves (`LemonChatController.moveStop`), and times stay with the slots.
+  - Later fix: `FutureBuilder` legs show nothing until the new order's legs arrive.
+- **078, hotel:**
+  - `services/hotel_pick.py` finds Geoapify Places `accommodation.hotel` within 2 → 5 → 10 km of the plan's middle. It keeps up to 6 options in `hotel_options`, and every day gets the nearest one.
+  - Model-written hotels are always cleared.
+  - `edit_day` keeps the day's hotel.
+  - `/lemon/legs` takes `hotel` and returns `from_hotel` / `to_hotel`.
+  - Chat `set_hotel` (with `days`, checked on the map near `plan_destination`) is applied in the app with no AI call.
+  - In the app: `_HotelRow` (start and end), `_HotelDialog`, `setHotel` with Undo, the hotel in Copy plan and in Lemon's plan summary.
+
+**New files:**
+- backend: `models/legs.py`, `services/travel_legs.py`, `services/reachability.py` and `services/hotel_pick.py`, plus `tests/test_travel_legs.py`, `tests/test_reachability.py` and `tests/test_hotels.py`;
+- frontend: `test/travel_legs_test.dart`, `test/reach_warnings_test.dart`, `test/stop_moves_test.dart` and `test/hotel_test.dart`.
+
+**No new dependencies.**
+
+**Docs:** DECISIONS 074–078; KNOWN_ISSUES KI-39 to KI-42; TASKS; TESTING; API; ARCHITECTURE; CLAUDE.md.
+
+---
+
+# Superseded — session handover — 2026-11-16 (DECISIONS 074 settled, not built; next: build it)
 
 ## ▶ Start here
 

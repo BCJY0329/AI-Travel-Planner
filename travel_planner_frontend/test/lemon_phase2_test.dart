@@ -13,6 +13,9 @@ import 'package:travel_planner_frontend/services/lemon_api_service.dart';
 import 'package:travel_planner_frontend/widgets/lemon_chat_panel.dart';
 
 class Phase2Api extends LemonApiService {
+  // Travel legs (DECISIONS 074 A), offline.
+  @override
+  Future<DayLegs> getLegs(ItineraryDay day) async => const DayLegs();
   final List<LemonChatResult> replies = [];
   final List<String?> summaries = [];
   final List<List<String>> spotInterests = [];
@@ -27,7 +30,8 @@ class Phase2Api extends LemonApiService {
       {required List<ChatTurn> messages,
       required String provider,
       String? planSummary,
-      int? planDays}) async {
+      int? planDays,
+      String? planDestination}) async {
     summaries.add(planSummary);
     return replies.isEmpty
         ? LemonChatResult(reply: 'Tell me more!')
@@ -661,8 +665,11 @@ void main() {
         await show(tester, twoDays(), width: width, onEdit: asked.add);
         await tester.ensureVisible(find.text('Regenerate day').first);
         await tester.tap(find.text('Regenerate day').first);
-        await tester.ensureVisible(find.text('Swap').at(1));
-        await tester.tap(find.text('Swap').at(1));
+        // Swap sits in each stop's ⋮ menu (DECISIONS 077).
+        await tester.ensureVisible(find.byTooltip('More for stop 2').first);
+        await tester.tap(find.byTooltip('More for stop 2').first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Swap for something else'));
         await tester.pumpAndSettle();
         expect(asked.map((e) => (e.action, e.day, e.stop)),
             [('regenerate_day', 1, null), ('swap_activity', 1, 2)],
@@ -681,7 +688,7 @@ void main() {
     testWidgets('A demo plan shows no edit buttons', (tester) async {
       await show(tester, twoDays(provider: 'mock'), onEdit: (_) {});
       expect(find.text('Regenerate day'), findsNothing);
-      expect(find.text('Swap'), findsNothing);
+      expect(find.byTooltip('More for stop 1'), findsNothing);
     });
   });
 

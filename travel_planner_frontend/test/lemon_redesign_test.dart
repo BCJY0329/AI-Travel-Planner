@@ -19,6 +19,9 @@ import 'package:travel_planner_frontend/screens/views/itinerary_view.dart';
 import 'package:travel_planner_frontend/main.dart';
 
 class FakeLemonApi extends LemonApiService {
+  // Travel legs (DECISIONS 074 A), offline.
+  @override
+  Future<DayLegs> getLegs(ItineraryDay day) async => const DayLegs();
   // Phase 2 calls (DECISIONS 069), offline.
   SpotsResult spots = const SpotsResult(status: 'none', destination: '');
   final List<PlanEdit> edits = [];
@@ -48,7 +51,8 @@ class FakeLemonApi extends LemonApiService {
       {required List<ChatTurn> messages,
       required String provider,
       String? planSummary,
-      int? planDays}) async {
+      int? planDays,
+      String? planDestination}) async {
     chats++;
     lastHistory = List.of(messages);
     if (failChat) throw Exception('offline');

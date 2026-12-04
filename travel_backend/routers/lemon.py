@@ -9,6 +9,8 @@ from services.chat_parser import parse_chat
 from services import popular_spots as spots_service
 from models.media import MediaRequest, MediaResponse
 from services import media_finder
+from models.legs import LegsRequest, LegsResponse
+from services import reachability, travel_legs
 
 logger = logging.getLogger("lemon_ai")
 
@@ -104,6 +106,28 @@ async def media_places(payload: MediaRequest):
     except Exception as e:
         logger.warning("Media check failed (%s)", type(e).__name__)
     return MediaResponse(status="unavailable", reply=media_finder.REPLY_UNAVAILABLE)
+
+
+@router.post("/legs", response_model=LegsResponse)
+async def travel_between_stops(payload: LegsRequest):
+    """
+    Travel between one day's stops (DECISIONS 074 part A, 075): for each pair of
+    consecutive stops with a place, {from_stop, to_stop, via, status, walk,
+    drive, transit}, each mode {minutes, metres} or null, plus the day's
+    `warnings` with real route times (074 B). With the day's `hotel`, also
+    `from_hotel` and `to_hotel` (stop 0 is the hotel; DECISIONS 078). Geoapify only; public
+    transport is an estimate. Answers within about 20 s (the app waits 25 s) and
+    never errors: anything not worked out is 'unavailable'.
+    """
+    try:
+        return await travel_legs.day_legs(payload.activities, hotel=payload.hotel)
+    except Exception as e:
+        logger.warning("Travel legs failed (%s)", type(e).__name__)
+    try:
+        return LegsResponse(legs=travel_legs.plan_legs(payload.activities),
+                            warnings=reachability.day_warnings(payload.activities))
+    except Exception:
+        return LegsResponse()
 
 
 @router.post("/chat", response_model=LemonChatResponse)

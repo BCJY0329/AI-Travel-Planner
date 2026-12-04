@@ -730,3 +730,74 @@ D. **Map with pins.**
 - Frontend: travel rows, empty and unavailable legs, drag within and across days, Move to…, Undo, warning + Fix, map panel and fallback, at 360 / 800 / 1440 px.
 
 **Docs to update when built:** API, ARCHITECTURE, TASKS, KNOWN_ISSUES, TESTING, CLAUDE.md (new endpoint, timing values).
+
+## 075 - No Google services, nothing billed (2026-12-04) — supersedes parts of 074
+
+Status: **the user's decision, 2026-12-04.** The user said: "lets just forget abt google overall, i dont want any billings involved".
+
+- **Routing stays on Geoapify for good.** 074's "Google later" for transit is dropped. Public transport stays labelled "Bus/subway (est.)". Geoapify can't give stations, lines or direction, so the app doesn't show them.
+- **No Google Maps key** of any kind (map or server), and no Google Routes calls.
+- **074 part D (the map) needs a new choice** before it is built. The embedded Google Map needs a billed key. The authorization to add `google_maps_flutter` is not used. Any other map package needs fresh approval. A plain "Open in Google Maps" link needs no key and no billing, and stays allowed.
+- Parts A–C of 074 are unchanged.
+
+**Part A built (2026-12-04)**, on the user's "go ahead and start with A":
+- **Timeouts:** the backend answers within 20 s per day (8 s per routing request), and the app waits 25 s. The app loads at most two days at a time, so a long trip doesn't push later days past their 20 s against the shared 5-per-second limit.
+- **What counts as a place:** a stop that is `verified` with coordinates, or `unverified`. Stops with `place_status` null are meals or free time. They are bridged over and get a "No set place" note, but only on a grounded day (one with at least one verified stop), since a plan whose check didn't run also has null statuses.
+- **Statuses:** `ready`, `same_place` (within 40 m), `unconfirmed` and `unavailable`. A failed mode is null, and the others still show.
+- Taxi uses Geoapify `drive`, and bus/subway uses `approximated_transit`.
+
+## 076 - Part B of 074: reachability, walking first, time clashes (2026-12-04)
+
+Status: **settled with the user and built, 2026-12-04** ("go ahead and build B"). This adds to 074 part B and replaces it where they differ.
+
+**The user's choices:**
+- **60 km/h** straight-line for the planning-time estimate, plus a note on the itinerary that **all travel times are estimates**. Warnings say "about".
+- **Walking counts** in the real-time check. **Under 2 km Lemon recommends walking** ("🍋 Lemon recommends walking"), with taxi and bus/subway under **Other ways**. From 2 km, taxi and bus/subway show first and walking is under Other ways.
+- **Time conflicts** (times that aren't clock times, two stops at the same time, or stops out of order) get **a warning only**: on the day ("Times clash on this day … You can go ahead with this plan as it is, or regenerate this day later.") and once in Lemon's plan-ready message. There is no retry and no automatic fix for times. Those hops are left out of the reachability check. The user asked whether plans could have timing errors. They could: nothing checked times before. The prompt now asks for 24-hour "HH:MM" start times, in order, leaving travel time.
+
+**As built:**
+- `services/reachability.py` (pure): reads start times, finds time clashes and hops that can't be made in time, and writes the fix request. `ItineraryDay.warnings` (server-set; a model's are discarded) and `LegsResponse.warnings` (real routes, which replace the plan's in the app). New leg status `no_route` when every mode answered "no route" (a failed lookup stays `unavailable`).
+- **Auto-fix:** one `fix_day` rewrite per day with a too-far hop. It runs only if 45 s of the plan's cap is left, within the cap minus 20 s (kept for checking the new day's places), up to 3 days at once. It is kept only with fewer too-far hops and no must-visit lost. The backend and app timeouts are unchanged.
+- **`fix_day` edit action** for the app's **Fix this day**. The server works out the problems itself: real routes from the legs service (usually cached, in parallel with the context lookups), falling back to the estimate. It also asks to replace Unverified stops. The result is previewed like any edit.
+- The edit request's day still sends no warnings (`ItineraryDay.toJson` leaves them out).
+
+## 077 - Part C of 074: moving stops (2026-12-04)
+
+Status: **settled with the user and built, 2026-12-04.** The user approved the mockup (https://claude.ai/artifact/BUQiypDEYrzGqFwuhycFxb) and said "keep 2 functions, now continue with building C". This replaces 074 part C where they differ.
+
+**The user's choices:**
+- **Within a day, two ways:** drag (⠿ handle, or long-press on a touch screen) and **Move to…** in each stop's ⋮ menu. The user asked whether dragging alone was enough. Told that Move to… serves keyboard and screen-reader users and people who can't drag, they kept both. Both work on phone and computer.
+- **Across days: through Lemon in the chat**, "the traditional way", not by dragging between days.
+- **Lemon always works from the newest plan**, so no conflicting versions.
+
+**As built (defaults the agent chose and stated; the user can change them):**
+- Times stay with the slots within a day. A stop moved to another day keeps its time and goes in that day's time order. A day's only stop can't be moved away (Lemon says so and offers a swap). Undo covers only the latest move.
+- `move_stop` chat edit (`day`, `stop`, `to_day`), checked by the server. The app moves the stop itself, with no AI call and no preview, and Lemon says "Done! … Tap Undo on the itinerary if you change your mind."
+- **One plan:** every move goes through the chat controller, which updates `latestItinerary` (read by the itinerary, Copy plan, day edits and `plan_summary`). Moves are locked while Lemon is working, so her answer can't refer to an older numbering. A move sets aside a waiting preview of a day it changed. Undo is refused once the plan has changed since.
+- Swap moved into the ⋮ menu, as in the mockup. Travel rows and warnings reload after a move (the reachability rule stays on the backend).
+- Built with Flutter's own `ReorderableListView` (`onReorderItem`); no new packages.
+- **Fix (user check, 2026-12-04):** while a moved day's travel times reloaded, the old order's legs stayed on screen, matched by stop number to the new order (Flutter's `FutureBuilder` keeps old data while waiting). A day now shows legs only once its own load has finished; until then it says "Working out travel times between stops…". Test: "never shows the old order's legs while the new ones load".
+
+## 078 - A hotel at the start and end of every day (2026-12-04)
+
+**Asked:** "a hotel suggestion and have it be added to the start of every itinerary day", before deciding D. The user chose:
+- **Source:** Lemon suggests a hotel, and the traveller can change it.
+- **On each day:** at the start and the end ("Back to …").
+- **How many:** one for the whole trip; a different hotel on some days is possible, but only by telling Lemon in the chat.
+- **Pick by:** closest to the plan's stops.
+
+The user approved the full plan ("go ahead").
+
+**Limit stated to the user first:** Geoapify (free) gives a hotel's name, address and location only. There are no prices, stars or ratings, so Lemon can't match the budget and the app shows none.
+
+**As built:**
+- **Pick (backend, `services/hotel_pick.py`):** after grounding, the middle of every confirmed place in the plan; Geoapify Places `accommodation.hotel` within 2, then 5, then 10 km; up to 6 hotels, nearest first (`hotel_options`), and the nearest goes on every day (`day.hotel`, `source: suggested`). One request per radius tried, cached 24 h. It runs alongside the reachability fix, within what's left of the plan's cap (at least 4 s, at most 12 s), and never fails a plan: none found means no hotel. A model's `hotel` is always dropped. Demo plans get none.
+- **Edits keep the hotel:** `/lemon/edit` returns the day with the hotel it was sent; accepting a preview keeps the day's current hotel.
+- **Travel (`/lemon/legs`):** with the day's `hotel`, also `from_hotel` (to the first stop with a place; no-place stops before it in `via`) and `to_hotel` (from the last one back). Stop 0 is the hotel. Shown only: they never raise warnings, since a day has no fixed start or end. Two more legs a day (about 6 credits).
+- **On the itinerary:** a "Start of the day" row at the top (hotel name, address, "Suggested by Lemon" or "Your hotel", and for a suggestion "Close to your stops. Check prices and reviews before booking.") and an "End of the day · Back to …" row after the last stop, each with its travel row. They are not stops: no number or time, and they never move. A grounded day with no hotel says "Lemon couldn't find a hotel near your stops. Tell her in the chat where you're staying."
+- **Change hotel (whole trip):** a button on the start row opens a dialog of the other nearby hotels with their addresses. "Use this hotel" stays off until one is picked; "Tell Lemon in the chat" opens the chat. Undo bar as for moves.
+- **Some days, or a hotel not listed (chat):** `set_hotel` edit (`hotel_name`, `days`, empty for the whole trip). The server finds the name near the plan's destination (`plan_destination`, new on `/lemon/chat`) before anything changes. Not found: Lemon asks for the area or street. Can't check: "try again in a moment". Days past the plan: asked again. Found: the app sets it with no AI call and says "Done! 🏨 X is now your hotel for days 3 and 4." Undo as for moves.
+- **Lemon always reads it:** `plan_summary` lists each day's hotel (unnumbered, so stop numbers don't change). A hotel change sets aside a waiting preview of a changed day, as moves do.
+- **Copy plan** includes "Start at …" and "Back to …".
+
+**Defaults the agent chose (stated to the user before building):** the hotel isn't re-picked when stops move or days are edited; the suggestion counts the whole trip's places, so a spread-out trip may put it far from some days; the Hotels tab stays separate.

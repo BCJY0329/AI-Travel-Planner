@@ -244,6 +244,149 @@ class ItineraryActivity {
         'place_status': placeStatus,
         'place_name': placeName,
       };
+
+  /// The same stop at another slot's time (moving stops, DECISIONS 077).
+  ItineraryActivity withTime(String newTime) => ItineraryActivity(
+      time: newTime,
+      activity: activity,
+      location: location,
+      notes: notes,
+      placeId: placeId,
+      lat: lat,
+      lon: lon,
+      placeStatus: placeStatus,
+      placeName: placeName);
+}
+
+/// Minutes after midnight for a "HH:MM" start, or null. Only used to slot a
+/// stop moved from another day in time order; the backend owns the rules.
+int? _startMinutes(String time) {
+  final m = RegExp(r'^\s*(\d{1,2})[:.](\d{2})').firstMatch(time);
+  if (m == null) return null;
+  final h = int.parse(m[1]!), min = int.parse(m[2]!);
+  return h < 24 && min < 60 ? h * 60 + min : null;
+}
+
+/// A problem with getting between a day's stops in time (DECISIONS 074 B),
+/// set by the server. [kind]: 'too_far' (needs [neededMinutes] by [mode];
+/// [estimate] when it is the planning-time straight-line guess), 'no_route',
+/// or 'time_clash' ([clash]: 'same', 'order' or 'unreadable').
+class ReachWarning {
+  final String kind;
+  final int fromStop;
+  final int toStop;
+  final String fromName;
+  final String toName;
+  final String fromTime;
+  final String toTime;
+  final int? neededMinutes;
+  final String? mode;
+  final bool estimate;
+  final String? clash;
+
+  const ReachWarning(
+      {required this.kind,
+      required this.fromStop,
+      required this.toStop,
+      this.fromName = '',
+      this.toName = '',
+      this.fromTime = '',
+      this.toTime = '',
+      this.neededMinutes,
+      this.mode,
+      this.estimate = false,
+      this.clash});
+
+  static ReachWarning? fromJson(Object? json) {
+    if (json is! Map) return null;
+    final kind = json['kind'];
+    final from = (json['from_stop'] as num?)?.toInt();
+    final to = (json['to_stop'] as num?)?.toInt();
+    if (from == null ||
+        to == null ||
+        !const ['too_far', 'no_route', 'time_clash'].contains(kind)) {
+      return null;
+    }
+    return ReachWarning(
+        kind: kind as String,
+        fromStop: from,
+        toStop: to,
+        fromName: json['from_name'] as String? ?? '',
+        toName: json['to_name'] as String? ?? '',
+        fromTime: json['from_time'] as String? ?? '',
+        toTime: json['to_time'] as String? ?? '',
+        neededMinutes: (json['needed_minutes'] as num?)?.toInt(),
+        mode: json['mode'] as String?,
+        estimate: json['estimate'] == true,
+        clash: json['clash'] as String?);
+  }
+
+  /// A hop that doesn't fit, or has no route: "Fix this day" can help.
+  bool get isTravel => kind == 'too_far' || kind == 'no_route';
+
+  static List<ReachWarning> listFrom(Object? json) => [
+        for (final item in json is List ? json : const [])
+          if (ReachWarning.fromJson(item) case final w?) w
+      ];
+}
+
+/// Where the traveller sleeps (DECISIONS 078): each day starts and ends
+/// there. Name and location only: there are never prices, stars or ratings.
+/// [source] is 'suggested' (Lemon picked it near the plan's stops) or 'user'
+/// (the traveller named it in the chat).
+class TripHotel {
+  final String name;
+  final String? address;
+  final double lat;
+  final double lon;
+  final String? placeId;
+  final String source;
+
+  const TripHotel(
+      {required this.name,
+      this.address,
+      required this.lat,
+      required this.lon,
+      this.placeId,
+      this.source = 'suggested'});
+
+  bool get isUsers => source == 'user';
+
+  static TripHotel? fromJson(Object? json) {
+    if (json is! Map) return null;
+    final name = (json['name'] as String?)?.trim() ?? '';
+    final lat = (json['lat'] as num?)?.toDouble();
+    final lon = (json['lon'] as num?)?.toDouble();
+    if (name.isEmpty || lat == null || lon == null) return null;
+    return TripHotel(
+        name: name,
+        address: json['address'] as String?,
+        lat: lat,
+        lon: lon,
+        placeId: json['place_id'] as String?,
+        source: json['source'] == 'user' ? 'user' : 'suggested');
+  }
+
+  static List<TripHotel> listFrom(Object? json) => [
+        for (final item in json is List ? json : const [])
+          if (TripHotel.fromJson(item) case final h?) h
+      ];
+
+  Map<String, dynamic> toJson() => {
+        'name': name,
+        'address': address,
+        'lat': lat,
+        'lon': lon,
+        'place_id': placeId,
+        'source': source,
+      };
+
+  bool sameAs(TripHotel? other) =>
+      other != null &&
+      other.name == name &&
+      other.lat == lat &&
+      other.lon == lon &&
+      other.source == source;
 }
 
 class ItineraryDay {
@@ -251,7 +394,27 @@ class ItineraryDay {
   final String? date;
   final List<ItineraryActivity> activities;
 
-  ItineraryDay({required this.day, this.date, required this.activities});
+  /// Reachability and time-clash warnings from the plan (DECISIONS 074 B).
+  /// Not sent back: the server always works them out again.
+  final List<ReachWarning> warnings;
+
+  /// Where the day starts and ends (DECISIONS 078), or null.
+  final TripHotel? hotel;
+
+  ItineraryDay(
+      {required this.day,
+      this.date,
+      required this.activities,
+      this.warnings = const [],
+      this.hotel});
+
+  /// The same day with another hotel (or none).
+  ItineraryDay withHotel(TripHotel? value) => ItineraryDay(
+      day: day,
+      date: date,
+      activities: activities,
+      warnings: warnings,
+      hotel: value);
 
   factory ItineraryDay.fromJson(Map<String, dynamic> json) => ItineraryDay(
         day: json['day'] as int? ?? 1,
@@ -259,12 +422,15 @@ class ItineraryDay {
         activities: (json['activities'] as List? ?? [])
             .map((a) => ItineraryActivity.fromJson(a as Map<String, dynamic>))
             .toList(),
+        warnings: ReachWarning.listFrom(json['warnings']),
+        hotel: TripHotel.fromJson(json['hotel']),
       );
 
   Map<String, dynamic> toJson() => {
         'day': day,
         'date': date,
         'activities': [for (final a in activities) a.toJson()],
+        if (hotel != null) 'hotel': hotel!.toJson(),
       };
 }
 
@@ -278,12 +444,18 @@ class ItineraryResponse {
   /// traveller's must-visits made it, the app asks before showing the plan.
   final List<String> missingMustVisits;
 
+  /// Hotels near the plan's stops, nearest first (DECISIONS 078): the first
+  /// is on every day until the traveller changes it; the rest are the
+  /// choices in "Change hotel…".
+  final List<TripHotel> hotelOptions;
+
   ItineraryResponse({
     required this.destination,
     required this.providerUsed,
     this.summary,
     required this.days,
     this.missingMustVisits = const [],
+    this.hotelOptions = const [],
   });
 
   factory ItineraryResponse.fromJson(Map<String, dynamic> json) =>
@@ -299,6 +471,7 @@ class ItineraryResponse {
         missingMustVisits: (json['missing_must_visits'] as List? ?? [])
             .map((e) => e.toString())
             .toList(),
+        hotelOptions: TripHotel.listFrom(json['hotel_options']),
       );
 
   /// The same plan with one day replaced (an accepted edit, DECISIONS 069).
@@ -307,28 +480,122 @@ class ItineraryResponse {
       providerUsed: providerUsed,
       summary: summary,
       missingMustVisits: missingMustVisits,
+      hotelOptions: hotelOptions,
       days: [
         for (final day in days) day.day == replacement.day ? replacement : day
       ]);
+
+  /// The same plan with several days replaced (a move across days).
+  ItineraryResponse withDays(List<ItineraryDay> replacements) {
+    var plan = this;
+    for (final day in replacements) {
+      plan = plan.withDay(day);
+    }
+    return plan;
+  }
+
+  /// The same plan with [hotel] on [onDays] (every day when empty).
+  ItineraryResponse withHotel(TripHotel hotel, {List<int> onDays = const []}) =>
+      withDays([
+        for (final day in days)
+          if (onDays.isEmpty || onDays.contains(day.day)) day.withHotel(hotel)
+      ]);
+}
+
+/// Moving stops (DECISIONS 077). Times stay with the slots: within a day the
+/// moved stop takes the time of the slot it lands in and the others fill the
+/// rest in order. Warnings about travel are dropped (the hops changed; the
+/// travel rows reload them from the backend); time clashes stay, since each
+/// slot keeps its time.
+ItineraryDay moveWithinDay(ItineraryDay day, int from, int to) {
+  final times = [for (final a in day.activities) a.time];
+  final order = List.of(day.activities);
+  order.insert(to, order.removeAt(from));
+  return ItineraryDay(
+      day: day.day,
+      date: day.date,
+      activities: [
+        for (var i = 0; i < order.length; i++) order[i].withTime(times[i])
+      ],
+      warnings: [
+        for (final w in day.warnings)
+          if (!w.isTravel) w
+      ],
+      hotel: day.hotel);
+}
+
+/// A stop moved to another day keeps its time and goes in that day's time
+/// order (after the stops at the same time, or last if a time can't be
+/// read). Both days' warnings are dropped until the backend works them out
+/// again. Returns (new source day, new target day, the stop's new 0-based
+/// position on the target day).
+(ItineraryDay, ItineraryDay, int) moveAcrossDays(
+    ItineraryDay from, int index, ItineraryDay to) {
+  final stop = from.activities[index];
+  final at = _startMinutes(stop.time);
+  var position = to.activities.length;
+  if (at != null) {
+    for (var i = 0; i < to.activities.length; i++) {
+      final other = _startMinutes(to.activities[i].time);
+      if (other != null && other > at) {
+        position = i;
+        break;
+      }
+    }
+  }
+  final rest = List.of(from.activities)..removeAt(index);
+  final added = List.of(to.activities)..insert(position, stop);
+  return (
+    ItineraryDay(
+        day: from.day, date: from.date, activities: rest, hotel: from.hotel),
+    ItineraryDay(day: to.day, date: to.date, activities: added, hotel: to.hotel),
+    position
+  );
 }
 
 /// One change to the existing plan (DECISIONS 069): 'regenerate_day',
-/// 'swap_activity' ([stop], 1-based) or 'adjust_day' ([instruction]).
+/// 'swap_activity' ([stop], 1-based) or 'adjust_day' ([instruction]);
+/// 'fix_day' from the itinerary (074 B); and from the chat only,
+/// 'move_stop' ([stop] on [day] to [toDay], DECISIONS 077), which the app
+/// does itself. 'set_hotel' (DECISIONS 078, chat only): [hotel], already
+/// found on the map by the server, on [days] (every day when empty); its
+/// [day] is 0.
 class PlanEdit {
   final String action;
   final int day;
   final int? stop;
   final String? instruction;
+  final int? toDay;
+  final List<int> days;
+  final TripHotel? hotel;
 
   const PlanEdit(
-      {required this.action, required this.day, this.stop, this.instruction});
+      {required this.action,
+      required this.day,
+      this.stop,
+      this.instruction,
+      this.toDay,
+      this.days = const [],
+      this.hotel});
 
   static PlanEdit? fromJson(Object? json) {
     if (json is! Map) return null;
     final action = json['action'];
+    if (action == 'set_hotel') {
+      final hotel = TripHotel.fromJson(json['hotel']);
+      if (hotel == null) return null;
+      return PlanEdit(
+          action: 'set_hotel',
+          day: 0,
+          hotel: hotel,
+          days: [
+            for (final d in json['days'] is List ? json['days'] as List : const [])
+              if (d is num) d.toInt()
+          ]);
+    }
     final day = (json['day'] as num?)?.toInt();
     if (day == null ||
-        !const ['regenerate_day', 'swap_activity', 'adjust_day']
+        !const ['regenerate_day', 'swap_activity', 'adjust_day', 'move_stop']
             .contains(action)) {
       return null;
     }
@@ -336,7 +603,8 @@ class PlanEdit {
         action: action as String,
         day: day,
         stop: (json['stop'] as num?)?.toInt(),
-        instruction: json['instruction'] as String?);
+        instruction: json['instruction'] as String?,
+        toDay: (json['to_day'] as num?)?.toInt());
   }
 }
 
@@ -360,4 +628,105 @@ class PlanEditResult {
             .map((e) => e.toString())
             .toList(),
       );
+}
+
+/// Time and distance for one way of travelling (POST /lemon/legs).
+class LegMode {
+  final int minutes;
+  final int metres;
+  const LegMode({required this.minutes, required this.metres});
+
+  static LegMode? fromJson(Object? json) {
+    if (json is! Map) return null;
+    final minutes = (json['minutes'] as num?)?.toInt();
+    final metres = (json['metres'] as num?)?.toInt();
+    if (minutes == null || metres == null) return null;
+    return LegMode(minutes: minutes, metres: metres);
+  }
+}
+
+/// Getting from one placed stop to the next (DECISIONS 074 part A, 075).
+/// Stop numbers are 1-based; [via] are the stops in between with no set
+/// place (meals, free time). [status]: 'ready', 'same_place', 'unconfirmed'
+/// (a place Lemon couldn't confirm), 'no_route' or 'unavailable'. Public transport is an
+/// estimate; there are no fares.
+class TravelLeg {
+  final int fromStop;
+  final int toStop;
+  final List<int> via;
+  final String status;
+  final LegMode? walk;
+  final LegMode? drive;
+  final LegMode? transit;
+
+  const TravelLeg(
+      {required this.fromStop,
+      required this.toStop,
+      this.via = const [],
+      this.status = 'unavailable',
+      this.walk,
+      this.drive,
+      this.transit});
+
+  factory TravelLeg.fromJson(Map<String, dynamic> json) => TravelLeg(
+        fromStop: (json['from_stop'] as num?)?.toInt() ?? 0,
+        toStop: (json['to_stop'] as num?)?.toInt() ?? 0,
+        via: (json['via'] as List? ?? [])
+            .whereType<num>()
+            .map((n) => n.toInt())
+            .toList(),
+        status: switch (json['status']) {
+          'ready' => 'ready',
+          'same_place' => 'same_place',
+          'unconfirmed' => 'unconfirmed',
+          'no_route' => 'no_route',
+          _ => 'unavailable',
+        },
+        walk: LegMode.fromJson(json['walk']),
+        drive: LegMode.fromJson(json['drive']),
+        transit: LegMode.fromJson(json['transit']),
+      );
+}
+
+/// POST /lemon/legs for one day. [failed] means the request itself failed
+/// (no answer from the backend), so the app offers to try again.
+class DayLegs {
+  final List<TravelLeg> legs;
+  final bool failed;
+
+  /// With a hotel (DECISIONS 078): out to the first stop with a place and
+  /// back from the last. Stop 0 is the hotel. Shown only, never warned about.
+  final TravelLeg? fromHotel;
+  final TravelLeg? toHotel;
+
+  /// The day's warnings with real route times (DECISIONS 074 B); they replace
+  /// the plan's own, which were estimates.
+  final List<ReachWarning> warnings;
+  const DayLegs(
+      {this.legs = const [],
+      this.failed = false,
+      this.warnings = const [],
+      this.fromHotel,
+      this.toHotel});
+
+  factory DayLegs.fromJson(Map<String, dynamic> json) => DayLegs(
+      legs: (json['legs'] as List? ?? [])
+          .whereType<Map<String, dynamic>>()
+          .map(TravelLeg.fromJson)
+          .where((l) => l.fromStop > 0 && l.toStop > l.fromStop)
+          .toList(),
+      warnings: ReachWarning.listFrom(json['warnings']),
+      fromHotel: json['from_hotel'] is Map<String, dynamic>
+          ? TravelLeg.fromJson(json['from_hotel'] as Map<String, dynamic>)
+          : null,
+      toHotel: json['to_hotel'] is Map<String, dynamic>
+          ? TravelLeg.fromJson(json['to_hotel'] as Map<String, dynamic>)
+          : null);
+
+  TravelLeg? into(int stop) {
+    for (final leg in legs) {
+      if (leg.toStop == stop) return leg;
+    }
+    return null;
+  }
 }

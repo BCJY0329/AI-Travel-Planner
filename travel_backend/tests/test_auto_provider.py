@@ -50,6 +50,12 @@ _poi._geocode = _poi.destination_centre = _offline_lookup
 from services import media_finder as _media, link_preview as _link
 _media._vision = _media._text_places = _media._centre = _media._find = _offline_lookup
 _link._fetch = _offline_lookup
+# DECISIONS 074 part A: routing between stops.
+from services import travel_legs as _legs
+_legs._route = _offline_lookup
+# DECISIONS 078: the hotel search near a plan's stops.
+from services import hotel_pick as _hotels
+_hotels._search = _offline_lookup
 from services.chat_parser import parse_chat
 from services.itinerary_builder import build_itinerary
 from models.chat import LemonChatRequest

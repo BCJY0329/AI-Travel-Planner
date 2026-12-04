@@ -82,6 +82,8 @@ Response fields:
 - Each activity: required `time: string`, `activity: string`; optional `location: string | null`, `notes: string | null` (default null).
 - Since DECISIONS 069, each activity also has `place_id: string | null`, `lat`, `lon: number | null` and `place_status: "verified" | "unverified" | null`, all set by the server, never taken from the model. `verified`: the stop is at a known place (the model's `place_ref` into the prompt's known places) or matched by a Geoapify lookup near the destination. `unverified`: it names a place no lookup matched. Null: no specific place (meals, free time, "your hotel", the city itself), a demo plan, or the check didn't run (no destination centre, lookup error, more than 100 distinct places, or past the 20 s grounding limit). The model's `place_ref` is never returned. Since DECISIONS 071, a `verified` activity also has `place_name: string | null`, the map's name for the place it was matched to (a must-visit's `matched_name` when it has one), also set only by the server; the app shows it when it differs from `location`. Matching needs every distinctive word of the asked name in the map's name (shop, food and Japanese place-type words like "kissa" don't count).
 - Must-visits are spread over the days before writing: nearby ones (within 3 km) share a day where they can, and outdoor-sounding ones avoid days whose forecast says rain is likely. A window whose output leaves out its assigned must-visit fails validation (one corrective retry, then the next provider, as for any bad output). Since DECISIONS 070, if every provider still leaves them out, the window's otherwise-valid output is kept rather than making the plan demo, and the response's `missing_must_visits: string[]` (default `[]`) names the must-visits found nowhere in the plan. The app asks before showing a plan that has none of them.
+- **Hotel (DECISIONS 078).** Each day has `hotel: {name, address, lat, lon, place_id, source} | null`, and the plan has `hotel_options: array` (default `[]`): up to 6 hotels near the middle of the plan's confirmed places, nearest first. The first is on every day, `source: "suggested"`; a hotel the traveller named in the chat is `"user"`. Set by the server only (a model's is dropped); none on demo plans or when none is found. Name and location only: no prices, stars or ratings. `/lemon/edit` returns the day with the hotel it was sent.
+- **Reachability (DECISIONS 074 B).** Each day has `warnings: array` (default `[]`), set only by the server: `{kind, from_stop, to_stop, from_name, to_name, from_time, to_time, needed_minutes, mode, estimate, clash}`. `kind` is `too_far` (the fastest way takes `needed_minutes` by `mode` (`walk` / `drive` / `transit`), more than the gap between the two stops' start times), `no_route` (only from `/lemon/legs`) or `time_clash` (`clash`: `same`, `order` (to_stop earlier than from_stop), or `unreadable` (from_stop = to_stop, a time that isn't a clock time)). In a plan, `too_far` is a straight-line estimate at 60 km/h (`estimate: true`), with no extra calls. Hops are consecutive stops with a place, bridging meals and free time. Hops with unclear, repeated or backwards times are reported as clashes, not checked. The prompt asks for 24-hour "HH:MM" start times in order, with travel time between places. A day with a `too_far` hop gets one corrective rewrite (the `fix_day` edit below) if at least 45 s of the plan's cap is left. It runs within the cap minus 20 s, which is kept for checking the new day's places, and is kept only if it has fewer `too_far` hops and still has every must-visit that day had. Time clashes are never rewritten; the app says the traveller can go ahead or regenerate the day later. A model's own `warnings` are ignored.
 - The prompt gets the weather as one line per forecast day (low/high, main condition, "rain likely"), instead of the raw forecast JSON. Popular spots and the destination centre are extra context lookups (10 s each); a demo plan skips them.
 
 The builder sets destination from the request and validates each generation window (see Timing and generation behavior below). `provider_used` names the provider that produced every window, or is `auto` when an `auto` plan was written by more than one provider (each window falls back on its own, DECISIONS 063). `mock` means every day is demo output (any window that fails on every provider makes the whole plan demo); demo responses carry a disclosure summary. Mock generation returns one placeholder activity per requested date. Validation failures in the request return 422. Weather/attraction context is attempted even for mock; this endpoint is not inherently offline.
@@ -90,11 +92,13 @@ The builder sets destination from the request and validates each generation wind
 
 Added 2026-11-05 (DECISIONS 069). Changes one day of an existing plan and returns only that day, for the app to preview.
 
-Request: `trip` (the plan's TripRequest, as above), `days` (the whole current plan, 1–30 days, as returned by `/lemon/plan`), `action` (`regenerate_day`, `swap_activity` or `adjust_day`), `day` (absolute day number, must be in `days`), `stop` (1-based stop on that day; required for `swap_activity`), `instruction` (at most 300 characters; required, non-blank, for `adjust_day`). Inconsistent requests are 422.
+Request: `trip` (the plan's TripRequest, as above), `days` (the whole current plan, 1–30 days, as returned by `/lemon/plan`), `action` (`regenerate_day`, `swap_activity`, `adjust_day` or, since DECISIONS 074 B, `fix_day`), `day` (absolute day number, must be in `days`), `stop` (1-based stop on that day; required for `swap_activity`), `instruction` (at most 300 characters; required, non-blank, for `adjust_day`). Inconsistent requests are 422.
 
 Response: `day` (one day, same shape as a plan day, with grounding fields), `provider_used`, and `missing_must_visits` (must-visits the day had before and no longer has, when every provider left them out; DECISIONS 070, default `[]`).
 
 - The day is one window through the same chain as a plan (`auto`: Groq → Gemini → OpenRouter, 75 s each, with the 429 wait and the one corrective retry). The prompt lists the places other days already use, to avoid repeats, and keeps the day's must-visits (except a stop the traveller asked to swap).
+- `fix_day` (DECISIONS 074 B, the app's "Fix this day"): the server works out the day's problems itself. It looks up the day's routes (the same as `/lemon/legs`, usually cached, in parallel with the context lookups) and falls back to the straight-line estimate. The prompt lists hops that don't fit, routes that don't exist, time clashes, and Unverified places to replace, and asks for a reworked day with the pace's number of activities that keeps the day's must-visits.
+- Every returned day carries fresh `warnings` (time clashes and estimates, as in a plan).
 - `swap_activity`: the model returns one replacement, which must differ from the old stop; the server puts it in the stop's place with the stop's time and keeps the other stops as they were.
 - If every provider fails: **502** "Lemon couldn't change that day right now. Your plan is unchanged." A real plan never gets a demo day. With `provider: mock`, the day is a placeholder (`provider_used: mock`).
 
@@ -131,13 +135,40 @@ Response (always 200 unless the request is invalid):
 - 422: no images or links, more than the limits, an unknown type, bad base64, content that doesn't match its type, or an image over 4 MB.
 - Images are processed in memory and never stored. Results are cached for 24 h by image fingerprint and by link URL.
 
+## POST /lemon/legs
+
+Travel between one day's stops (DECISIONS 074 part A; Geoapify only, DECISIONS 075). The app calls it per day once the plan is shown, never during planning.
+
+Request: `{"activities": [<ItineraryActivity>, ...], "hotel": <TripHotel> | null}`: the day's stops in order, as `/lemon/plan` or `/lemon/edit` returned them (1 to 20), and optionally the day's hotel (DECISIONS 078).
+
+Response (always 200 unless the request is invalid):
+
+```json
+{"legs": [
+  {"from_stop": 1, "to_stop": 3, "via": [2], "status": "ready",
+   "walk": {"minutes": 12, "metres": 900}, "drive": {"minutes": 5, "metres": 1100},
+   "transit": {"minutes": 9, "metres": 1000}},
+  {"from_stop": 3, "to_stop": 4, "via": [], "status": "unconfirmed",
+   "walk": null, "drive": null, "transit": null}]}
+```
+
+- A leg links consecutive stops that have a place. A stop has a place when it is `verified` with coordinates, or `unverified`. Stops with no place (meals, free time: `place_status` null) are skipped, and their 1-based numbers are listed in `via` of the leg that bridges them. Stops before the first place or after the last get no leg.
+- `status`: `ready` (at least one mode worked out), `same_place` (within 40 m, no lookup), `unconfirmed` (one end is `unverified`, no lookup), `no_route` (every mode answered with no route; DECISIONS 074 B) or `unavailable` (routing failed or ran out of time).
+- Modes: `walk`, `drive` (taxi) and `transit` (Geoapify `approximated_transit`: an estimate built from OpenStreetMap routes, without timetables, lines or stations). A mode is null when Geoapify has no route for it. No fares.
+- Each mode is one Geoapify routing request (1 credit per pair), through the same limit of 5 per second shared by all Geoapify lookups, cached 24 h by coordinates and mode. Errors are not cached. A 400/404 from Geoapify means "no route" and is cached as such.
+- The route answers within 20 s. Lookups still running then finish into the cache, so asking again gets them.
+- `warnings` (DECISIONS 074 B): the day's warnings, in the same shape as a plan day's, worked out with real routes: the fastest of walk, taxi and bus/subway against the gap between the start times; `no_route` legs; legs that couldn't be routed fall back to the 60 km/h estimate; and time clashes. The app shows these instead of the plan's.
+- `from_hotel`, `to_hotel` (DECISIONS 078): with a `hotel`, the leg from it (stop 0) to the first stop with a place (`via`: the no-place stops before it) and from the last one back (`via`: those after it); null without a hotel or a stop with a place. Same shape and statuses as `legs`. They never raise warnings.
+- 422: no activities, or more than 20.
+
 ## POST /lemon/chat
 
 Request fields:
 
 - Required `messages: array` ordered oldest first. Each item has required `role: string` and `content: string`.
 - Optional `provider: string`, default `mock`.
-- Optional `plan_summary: string` (at most 8000 characters) and `plan_days: integer` (1–30), sent once a plan exists (DECISIONS 069): the plan as numbered lines per day, so Lemon can read edit requests.
+- Optional `plan_summary: string` (at most 8000 characters) and `plan_days: integer` (1–30), sent once a plan exists (DECISIONS 069): the plan as numbered lines per day, so Lemon can read edit requests. Since DECISIONS 078 each day also has an unnumbered hotel line.
+- Optional `plan_destination: string` (at most 120 characters, DECISIONS 078): the plan's destination, near which a hotel named in the chat is looked up.
 - Role descriptions suggest user/assistant, but no enum enforces this. Empty histories are accepted by the model.
 
 ```json
@@ -176,6 +207,8 @@ Since 2026-11-05 (DECISIONS 069):
 - **`must_visit`**: places the traveller named. The server checks each one near the destination with a Geoapify lookup (10 s): `verified` (with `place_id` and coordinates), `not_found`, or `unverified` (the check didn't run: destination not verified, explicit `mock`, or the lookup failed). The destination itself and duplicates are dropped; at most 10.
 - **`spots_to_lemon`**: the latest message leaves the choice of spots to Lemon ("up to you", "surprise me").
 - **New intents** `edit_plan` and `plan_question`. `edit` is `{action, day, stop, instruction}` only for a usable `edit_plan`; the server checks it against `plan_days` and fixes the reply: "On it! …" when usable, otherwise a question (which day, which stop, what to change), or "Let's build your plan first!" without a plan. `plan_question` always gets a fixed "coming soon" reply. A model can't set `edit` with any other intent.
+- **Setting the hotel (DECISIONS 078).** `edit.action` may be `set_hotel`, with `hotel_name`, `days` (day numbers, sorted and deduplicated; empty for the whole trip) and no `day` (every other action still needs one). The server looks the name up near `plan_destination` and returns `edit.hotel` (`source: "user"`) only when it finds it; a model's `hotel` is ignored. Not found: no edit, and Lemon asks for the area or street. Lookup unavailable or no destination: no edit, "try again in a moment". A day past `plan_days`, or no name: no edit, a question. Found: "On it! 🏨 Setting X as your hotel for days 3 and 4."; the app sets it itself and says "Done!" instead.
+- **Moving a stop to another day (DECISIONS 077).** `edit.action` may be `move_stop`, with `day` (where the stop is now), `stop` and `to_day`. The server asks again when the stop is missing, when `to_day` is missing or the same day, or when `to_day` is past `plan_days`. The app does the move itself, with no `/lemon/edit` call and no AI. The offline parser reads "move stop 2 from day 1 to day 3". Moves within a day happen only in the app (drag or Move to…) and never reach the backend.
 
 Since 2026-11-04 (DECISIONS 059):
 
@@ -209,6 +242,7 @@ Current values as of 2026-10-17; earlier 36/12/60-second plan values are superse
 - **Day edits** (`/lemon/edit`): one window; 75 s per provider, at most 3 × 75 s with `auto`. Frontend edit timeout: 25 s + 75 s, times 3 for `auto` (250 s; 100 s for one named provider), `LemonApiService.editTimeoutFor`.
 - **Spots** (`/lemon/spots`): the route waits up to 60 s; the frontend waits 65 s.
 - **Media** (`/lemon/media`): the route answers within 45 s (vision 30 s, map checks 12 s); the frontend waits 50 s.
+- **Travel legs** (`/lemon/legs`): the route answers within 20 s (8 s per routing request); the frontend waits 25 s (`LemonApiService.legsTimeout`) and loads at most two days at a time.
 - **Plan generation:** the inclusive date range is divided into windows of up to three days, at most three concurrent. Each window gets 75 seconds from when it starts, under an overall cap of 75 seconds per wave of three windows (75/150/225/300 s for 1–9/10–18/19–27/28–30 days). Auto attempts stream: a provider is cut off only after 10 seconds without a new chunk (25 seconds before the first chunk), otherwise it may use the window's remaining budget; direct providers share the same window budget. Each real response must include exactly its requested dates and absolute day numbers in order, with nonempty activities; invalid partial responses are never returned as a successful complete plan. Direct providers get one corrective retry per window. With `auto`, a window that gets a 429 waits its Retry-After and asks the same provider again if at least 15 s of its budget would remain (DECISIONS 061); any other failed window ends that provider's turn: the rest of its windows are cancelled and the whole plan restarts with the next provider (Groq → Gemini → OpenRouter), each turn with a fresh budget; if all fail, the whole plan is demo. Frontend plan timeout: 25 seconds plus 75 seconds per wave, times 3 for `auto` (250/475/700/925 s); a single named provider gets one turn (100/175/250/325 s).
 
 These are asynchronous wait bounds. Event-loop blocking, local processing, and network delivery are not hard wall-clock guarantees, and late SDK cancellation may continue in the background. Restart both frontend and backend after changing coordinated timeout values.

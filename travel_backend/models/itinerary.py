@@ -75,10 +75,53 @@ class ItineraryActivity(BaseModel):
         return value if value in ('verified', 'unverified') else None
 
 
+class ReachWarning(BaseModel):
+    """A problem with getting between a day's stops in time (DECISIONS 074 B).
+
+    kind:
+      'too_far'    the fastest way from `from_stop` to `to_stop` takes longer than
+                   the gap between their times (`needed_minutes` by `mode`;
+                   `estimate` when it is the straight-line guess made during
+                   planning rather than a looked-up route);
+      'no_route'   no route at all, on foot, by car or by public transport;
+      'time_clash' the times themselves conflict: `clash` is 'same', 'order'
+                   (to_stop is earlier than from_stop) or 'unreadable' (from_stop
+                   = to_stop, a time that isn't a clock time).
+    Set by the server only; a model's or client's copy is always recomputed.
+    """
+    kind: Literal['too_far', 'no_route', 'time_clash']
+    from_stop: int
+    to_stop: int
+    from_name: str = ''
+    to_name: str = ''
+    from_time: str = ''
+    to_time: str = ''
+    needed_minutes: Optional[int] = None
+    mode: Optional[Literal['walk', 'drive', 'transit']] = None
+    estimate: bool = False
+    clash: Optional[Literal['same', 'order', 'unreadable']] = None
+
+
+class TripHotel(BaseModel):
+    """Where the traveller sleeps (DECISIONS 078): each day starts and ends
+    there. Geoapify gives a name and location only, so there are never prices,
+    stars or ratings. source: 'suggested' (Lemon picked it near the plan's
+    stops) or 'user' (the traveller named it in the chat)."""
+    name: str = Field(..., min_length=1, max_length=200)
+    address: Optional[str] = Field(None, max_length=300)
+    lat: float = Field(..., ge=-90, le=90)
+    lon: float = Field(..., ge=-180, le=180)
+    place_id: Optional[str] = Field(None, max_length=300)
+    source: Literal['suggested', 'user'] = 'suggested'
+
+
 class ItineraryDay(BaseModel):
     day: int
     date: Optional[str] = None
     activities: List[ItineraryActivity]
+    warnings: List[ReachWarning] = Field(default_factory=list)
+    # Where the day starts and ends (DECISIONS 078); None when there is none.
+    hotel: Optional[TripHotel] = None
 
 
 class ItineraryResponse(BaseModel):
@@ -89,9 +132,14 @@ class ItineraryResponse(BaseModel):
     # Must-visits no provider fitted into the plan (DECISIONS 070). The app asks
     # before showing a plan that has none of them.
     missing_must_visits: List[str] = Field(default_factory=list)
+    # Hotels near the plan's stops, nearest first; the first is on every day
+    # until the traveller changes it (DECISIONS 078). Empty when none was found.
+    hotel_options: List[TripHotel] = Field(default_factory=list)
 
 
-EditAction = Literal['regenerate_day', 'swap_activity', 'adjust_day']
+# 'fix_day' (DECISIONS 074 B): rework a day so every stop can be reached in
+# time; the server works out what's wrong itself.
+EditAction = Literal['regenerate_day', 'swap_activity', 'adjust_day', 'fix_day']
 
 
 class PlanEditRequest(BaseModel):

@@ -17,6 +17,9 @@ import 'package:travel_planner_frontend/services/photo_picker.dart';
 import 'package:travel_planner_frontend/widgets/lemon_chat_panel.dart';
 
 class MediaApi extends LemonApiService {
+  // Travel legs (DECISIONS 074 A), offline.
+  @override
+  Future<DayLegs> getLegs(ItineraryDay day) async => const DayLegs();
   final List<LemonChatResult> replies = [];
   final List<List<ChatTurn>> chats = [];
   final List<(int, List<String>, String?)> mediaCalls = [];
@@ -27,7 +30,8 @@ class MediaApi extends LemonApiService {
       {required List<ChatTurn> messages,
       required String provider,
       String? planSummary,
-      int? planDays}) async {
+      int? planDays,
+      String? planDestination}) async {
     chats.add(List.of(messages));
     return replies.isEmpty ? LemonChatResult(reply: 'Tell me more!') : replies.removeAt(0);
   }

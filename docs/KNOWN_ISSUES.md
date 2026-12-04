@@ -4,7 +4,42 @@
 
 Source-inspected on 2026-10-08 against the current working tree. The initial review made no application fixes; subsequent repairs are recorded below, and the dated sections are chronological (later entries supersede earlier ones).
 
-**Open as of 2026-11-08 (after DECISIONS 073):** as below, plus KI-38 (phase 3 limits). Phase 3 is offline-tested with a few live checks; not seen in the running app.
+**Open as of 2026-12-04 (after DECISIONS 077):** as below, plus KI-40 (moving stops), KI-41 (travel rows over a meal with no set place, deferred) and KI-42 (hotels, DECISIONS 078). KI-39 is updated for part B. Parts A and B are offline-tested only. No live call to `approximated_transit` has been made, and neither part has been seen in the running app.
+
+## Hotels: known limits (KI-42) — 2026-12-04
+
+**Open, by design for now (DECISIONS 078).**
+- **No prices, stars or ratings.** Geoapify gives name, address and location only, so Lemon picks by location and can't match the budget. The app says to check prices and reviews before booking.
+- **One middle for the whole trip.** On a spread-out trip (day trips, two areas) the suggested hotel may be far from some days; set another for those days in the chat.
+- **Not re-picked** after moves or day edits; the hotel stays where it was.
+- **A hotel named in the chat** is matched by name near the destination (the same check as must-visits), not by category, so a shop or tower with the same words could match. Lemon says the map's name back, so the traveller sees what was found.
+- **The Hotels tab is separate** and doesn't know the itinerary's hotel.
+
+## Travel rows over a meal with no set place (KI-41) — 2026-12-04
+
+**Open, deferred by the user.** When a stop with no set place (a meal, free time) sits between two places, the travel row times only the direct trip between the two places (e.g. Busan Harbor Bridge → National Maritime Museum, 14 min by taxi) and sits under the meal. It reads as if the meal is included, but going somewhere further to eat makes the real trip longer. The user deferred giving meals specific restaurants or cafés (TASKS, 2026-12-04). Choosing a label or hiding the row is also still open.
+
+## Moving stops: known limits (KI-40) — 2026-12-04
+
+**Open, by design for now (DECISIONS 077).**
+- **Undo covers only the latest move**, and only while the plan is as that move left it. An accepted edit, a new plan or another move ends it.
+- **Dragging doesn't scroll the page.** The day's list sits inside the page's scroll, so dragging near the screen edge doesn't scroll. For a long day on a small screen, use Move to….
+- **Warnings after a move across days** are cleared on both days until the travel rows reload them. On a day whose places weren't checked (no travel rows), a time clash created by the move isn't shown.
+- **Moves are not saved anywhere.** The plan lives only in the app, like every plan so far.
+
+## Travel between stops: known limits (KI-39) — 2026-12-04
+
+**Open, by design for now (DECISIONS 075: Geoapify only, nothing billed).**
+- **Bus/subway is an estimate.** Geoapify's `approximated_transit` uses OpenStreetMap routes without timetables, so there are no stations, lines, directions or waiting times, and bus and subway can't be told apart. The app labels it "(est.)". Real timetables would need a billed service, which the user ruled out.
+- **Not verified live.** The response parsing follows Geoapify's documentation (`results[0].distance` in metres, `time` in seconds, with `format=json`), and offline tests use fakes. How often `approximated_transit` has no route in real cities is unknown.
+- **No traffic.** Taxi times are Geoapify's normal road speeds.
+- **Long walks** (2 km or more) now sit under "Other ways" (074 B).
+- **Reachability uses start times only.** The plan has no durations, so the gap between two stops includes the time spent at the first one. A hop can pass the check while leaving no time for the visit itself. This is by design: the rule is "can you get there by its start time".
+- **The planning estimate only catches absurd hops** (60 km/h in a straight line, the user's choice). Ordinary too-tight hops are caught only when the travel times load. They're then shown with Fix this day, not fixed automatically.
+- **Live `transit` mode (2026-12-04):** one call, Kyoto Station → Kinkaku-ji, returned 400 "Cannot reach destination - too far from a transit stop", so Geoapify's timetable mode has no Kyoto coverage. The user chose to leave it, and the app keeps `approximated_transit`, which has still not been called live.
+- **Cost:** 3 credits per pair of stops (about 75 for a 5-day trip), against Geoapify's free 3,000 a day, shared with the other Geoapify lookups. Cached 24 h in the backend process only.
+
+**Superseded — open as of 2026-11-08 (after DECISIONS 073):** as below, plus KI-38 (phase 3 limits). Phase 3 is offline-tested with a few live checks; not seen in the running app.
 
 ## Photos and links: known limits (KI-38) — 2026-11-08
 

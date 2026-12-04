@@ -446,6 +446,33 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         r = await _finalize(edit_result(action='regenerate_day', day=1), check_place=False, today=TODAY)
         self.assertEqual((r.edit, r.reply), (None, chat_parser.EDIT_NEEDS_PLAN_REPLY))
 
+    def test_offline_parser_reads_a_move_to_another_day(self):
+        # DECISIONS 077: the app moves it; the chat only says which stop and where.
+        r = _mock_parse(turns('Paris Dec 3-5', 'move stop 2 from day 1 to day 3'), today=TODAY, has_plan=True)
+        self.assertEqual(r.intent, 'edit_plan')
+        self.assertEqual((r.edit.action, r.edit.day, r.edit.stop, r.edit.to_day), ('move_stop', 1, 2, 3))
+        self.assertIsNone(_mock_parse(turns('Paris Dec 3-5', 'move stop 2 from day 1 to day 3'),
+                                      today=TODAY).edit)
+
+    async def test_move_replies_check_the_stop_and_days(self):
+        def move(**edit):
+            return LemonChatResponse(reply='Done!', intent='edit_plan', edit=dict(action='move_stop', **edit))
+        r = await _finalize(move(day=1, stop=2, to_day=3), check_place=False, today=TODAY,
+                            has_plan=True, plan_days=3)
+        self.assertEqual((r.edit.to_day, r.reply), (3, 'On it! 🍋 Moving stop 2 from day 1 to day 3.'))
+        r = await _finalize(move(day=1, to_day=3), check_place=False, today=TODAY, has_plan=True, plan_days=3)
+        self.assertIsNone(r.edit)
+        self.assertIn('Which stop on day 1 should I move', r.reply)
+        for to_day in (None, 1):
+            r = await _finalize(move(day=1, stop=2, to_day=to_day), check_place=False, today=TODAY,
+                                has_plan=True, plan_days=3)
+            self.assertIsNone(r.edit)
+            self.assertIn('Which day should stop 2 go to', r.reply)
+        r = await _finalize(move(day=1, stop=2, to_day=5), check_place=False, today=TODAY,
+                            has_plan=True, plan_days=3)
+        self.assertIsNone(r.edit)
+        self.assertIn('Your plan has 3 days', r.reply)
+
     async def test_model_cannot_set_an_edit_outside_edit_intent(self):
         r = await _finalize(LemonChatResponse(reply='Hi', intent='trip', edit={'action': 'regenerate_day', 'day': 1}),
                             check_place=False, today=TODAY, has_plan=True)

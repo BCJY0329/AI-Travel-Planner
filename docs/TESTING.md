@@ -1,6 +1,71 @@
 # Testing and verification
 
-## Current status — 2026-11-08 (DECISIONS 073 built: photos and links)
+## Current status — 2026-12-04 (DECISIONS 078 built: a hotel at the start and end of every day)
+
+- Backend: **297 passed, 0 failed** (offline). New `tests/test_hotels.py` (18):
+  - **Pick:** nearest to the middle of the confirmed places first, widening the search until hotels are found; duplicates dropped; at most 6; never raises (failure, none found, no confirmed places: no search).
+  - **Plan:** every day gets the nearest hotel and `hotel_options` lists them; a model's `hotel` is never kept; an edited day keeps the hotel it was sent.
+  - **Legs:** out to the first place (meals before it in `via`) and back from the last; never warnings; none without a hotel or a place; `unconfirmed` and `same_place`.
+  - **Chat:** "we're staying at … on days 3 and 4", whole trip and ranges; not found asks for details; unchecked changes nothing; days past the plan are asked about; a model's hotel is never trusted; only `set_hotel` may leave out the day.
+
+  `tests/test_auto_provider.py` now also replaces `hotel_pick._search`.
+- **Live calls by mistake:** the first backend run after wiring the pick (before `_search` was replaced in the tests) reached the real Geoapify Places search from plan tests with confirmed places. The stack trace stopped at the HTTP request, so a few free-tier Places requests were probably sent; the key was not printed. Stubbed since; later runs make no live calls.
+- Frontend: analyze clean; **249 passed, 0 failed**; web build passes. New `test/hotel_test.dart` (18):
+  - **Data:** hotel read and written; a half hotel is none; moves and edits keep the day's hotel; `withHotel` on some days; `set_hotel` read only with a found hotel; hotel legs read; day wording.
+  - **Controller:** `planSummary` lists the hotel; Change hotel updates every day with Undo; the chat sets a hotel on some days with no AI call and no "On it!", and sends `plan_destination`; days the plan doesn't have are asked about; an accepted day keeps the current hotel, and a hotel change sets aside a waiting preview; demo plans refuse.
+  - **Itinerary:** start and end rows, tag, address and booking note, and Change hotel (off until a pick) at 360, 800 and 1440 px; a traveller's own hotel; travel rows out (named "From …" over breakfast) and back; no Change hotel with one option or on demo plans; the no-hotel note; "Tell Lemon in the chat".
+- Not run:
+  - the running app;
+  - a live hotel search (except the accidental one above), a live model writing `set_hotel`, or a live hotel lookup by name;
+  - the Undo bar for a hotel change (as for moves, `HomeScreen` has no widget test).
+
+## Earlier status — 2026-12-04 (DECISIONS 077 built: moving stops)
+
+- Backend: **279 passed, 0 failed** (offline). New in `tests/test_grounded_plan.py` (2): the offline parser reads "move stop 2 from day 1 to day 3" only when a plan exists; `move_stop` replies check the stop, the target day (missing, the same day, past the plan) and fix the reply.
+- Frontend: `flutter analyze --no-pub` clean; `flutter test --no-pub` **231 passed, 0 failed** (230, plus 1 after the stale-legs fix); `flutter build web --no-pub` passes. New `test/stop_moves_test.dart` (17):
+  - **Slots:** times stay with the slots within a day; travel warnings dropped and clashes kept. Across days, the stop keeps its time and goes in time order (an unreadable time goes last). Slot labels; reading a chat move.
+  - **Controller:** a move updates the plan Lemon reads (`planSummary`) and Undo restores it. Undo covers only the latest move. A move sets aside a waiting preview of that day, so accepting can't overwrite it. A preview of another day stays, and accepting it ends Undo. Demo plans never move.
+  - **Chat:** Lemon moves a stop across days with no AI call and no "On it!", and Undo works. A stop that doesn't exist is asked about again.
+  - **Itinerary:** Move to… at 360, 800 and 1440 px (Move off until a slot is picked, the preview, the call). "Ask Lemon in the chat" opens the chat. Dragging the handle moves a stop. No handles or menu on demo plans or one-stop days.
+
+  `test/lemon_phase2_test.dart`: Swap is now in the ⋮ menu.
+- Not run:
+  - the running app;
+  - the home screen's Undo bar, which has no widget test because `HomeScreen` creates its own controller;
+  - long-press drag on a real touch screen;
+  - a live model writing a `move_stop` edit.
+
+## Earlier status — 2026-12-04 (DECISIONS 074 part B built: reachability and time clashes)
+
+- Backend: **277 passed, 0 failed** (offline, `.\venv\Scripts\python.exe -m unittest discover -s tests`). New `tests/test_reachability.py` (26):
+  - **Reading times:** start times in 24 h, am/pm, ranges and noon are read; words and nonsense are rejected.
+  - **Time clashes:** unreadable, same and backwards times are reported.
+  - **The 60 km/h estimate:** catches Kyoto→Tokyo in an hour, passes realistic hops, bridges meals, and skips unclear times and unconfirmed places.
+  - **Real routes:** the fastest mode is used, walking included; `no_route` is a problem; unrouted legs fall back to the estimate.
+  - **Fix request:** names every problem and the Unverified places.
+  - **Legs:** no route on every mode is `no_route`, a failure among them stays `unavailable`, and legs carry real-time warnings.
+  - **In a plan:** an impossible hop gets one fix, kept when better and dropped when not. There's no fix without enough time left, a fix that drops a must-visit is dropped, time clashes are reported but never fixed, a model's own warnings are ignored, and demo plans get none.
+  - **Edits:** `fix_day` uses real route times or the estimate, and edited days carry fresh warnings.
+- Frontend: `flutter analyze --no-pub` clean; `flutter test --no-pub` **213 passed, 0 failed**; `flutter build web --no-pub` passes. New `test/reach_warnings_test.dart` (14):
+  - warning JSON (broken ones dropped, never sent back) and every message;
+  - the travel warning box with Fix this day, and the time-clash box, at 360, 800 and 1440 px; no Fix without editing;
+  - real route warnings replace the plan's and mark the hop;
+  - over 2 km, taxi and bus/subway first and walking under Other ways; no route;
+  - the estimates note (not on demo plans), and Lemon's clash message when the plan is ready.
+
+  `test/travel_legs_test.dart`: the row test now checks walking first, the Lemon tag and Other ways.
+- Not run:
+  - the running app;
+  - any live provider writing a `fix_day` rewrite;
+  - any live Geoapify routing. The one live `transit` call earlier on 2026-12-04 returned 400 "too far from a transit stop" for Kyoto. `approximated_transit`, which the app uses, has still not been called live.
+
+## Earlier status — 2026-12-04 (DECISIONS 074 part A built: travel between stops)
+
+- Backend: **251 passed, 0 failed** (offline, `.\venv\Scripts\python.exe -m unittest discover -s tests`). New `tests/test_travel_legs.py` (15): three modes between placed stops (latitude first); meals and free time bridged in `via`; no leg before the first or after the last place; unconfirmed stops not routed; same spot not routed; one failed mode keeps the others; no transit route is null; every mode failing is unavailable; failures not cached, routes cached; out-of-time legs unavailable; both Geoapify response formats; the endpoint never errors; request limits. `test_auto_provider.py` now also replaces `travel_legs._route` for every suite.
+- Frontend: `flutter analyze --no-pub` clean; `flutter test --no-pub` **199 passed, 0 failed**; `flutter build web --no-pub` passes. New `test/travel_legs_test.dart` (12): JSON (broken legs dropped), time and distance formats, meal/free-time notes, the travel row at 360, 800 and 1440 px, a bridged meal ("From …"), unconfirmed / same spot / unavailable with Try again, loading then a failed request with Try again, no requests for demo plans or ungrounded days, two days at a time, an edited day reloads. The four API fakes now override `getLegs`.
+- Not run: the running app; any live Geoapify routing call (no live call was made, so the response format, the `approximated_transit` results and its coverage in real cities are untested).
+
+## Earlier status — 2026-11-08 (DECISIONS 073 built: photos and links)
 
 - Backend: **236 passed, 0 failed** (offline). New `tests/test_media.py` (29): link kinds, links taken out of text, private / odd hosts blocked (including a host resolving to a private address), Open Graph and oEmbed parsing, the TikTok page fallback and its bot page, request limits, images checked against their type; photo candidates checked on the map (in the destination, day trip in another city, not found, check failed), the suggested city with no destination, 3 photos in one request and cached, nothing found, 429 busy and not cached, failures and bad output unavailable, bounded fields; Instagram never fetched, caption first, thumbnail fallback, screenshot request, cached links; link-only chat message makes no provider call, text around a link still read, shorteners still blocked; day-trip tagging and its own day. `test_auto_provider.py` now also replaces the media network edges for every suite.
 - Frontend: `flutter analyze --no-pub` clean; `flutter test --no-pub` **187 passed, 0 failed**; `flutter build web --no-pub` passes. New `test/lemon_media_test.dart` (14): link detection, link-only message skips the chat, words around a link go first without it, found places never reach the transcript, screenshot / busy / unavailable replies, photo tray limit and remove, starting ticks, Add selected (with day trip and the 10 cap), "Yes, plan Kyoto" and "No thanks", the photo button, tray, photo bubble and checklist at 360, 800 and 1440 px, a photo sent with an empty box, JSON both ways.

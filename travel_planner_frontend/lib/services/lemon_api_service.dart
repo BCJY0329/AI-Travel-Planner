@@ -16,12 +16,14 @@ class LemonApiService {
   /// One turn of the freeform planning conversation. Sends the full message
   /// history every time (the backend is stateless) and gets back Lemon's
   /// next reply plus whatever trip fields it has extracted so far. Once a
-  /// plan exists, [planSummary] lets Lemon read edit requests (DECISIONS 069).
+  /// plan exists, [planSummary] lets Lemon read edit requests (DECISIONS 069)
+  /// and [planDestination] lets her find a hotel named in the chat (078).
   Future<LemonChatResult> sendChatTurn({
     required List<ChatTurn> messages,
     required String provider,
     String? planSummary,
     int? planDays,
+    String? planDestination,
   }) async {
     final uri = Uri.parse('${ApiConfig.baseUrl}/lemon/chat');
     late final http.Response response;
@@ -35,6 +37,10 @@ class LemonApiService {
               'provider': provider,
               if (planSummary != null) 'plan_summary': planSummary,
               if (planDays != null) 'plan_days': planDays,
+              if (planDestination != null)
+                'plan_destination': planDestination.length > 120
+                    ? planDestination.substring(0, 120)
+                    : planDestination,
             }),
           )
           .timeout(const Duration(seconds: 45));
@@ -108,6 +114,35 @@ class LemonApiService {
     }
     return const MediaResult(
         status: 'unavailable', reply: MediaResult.unavailableReply);
+  }
+
+  /// Travel between one day's stops (DECISIONS 074 part A, 075). The backend
+  /// answers within 20 s and never errors, so this never throws either: a
+  /// failed request comes back as [DayLegs.failed].
+  static const legsTimeout = Duration(seconds: 25);
+
+  Future<DayLegs> getLegs(ItineraryDay day) async {
+    if (day.activities.isEmpty) return const DayLegs();
+    final uri = Uri.parse('${ApiConfig.baseUrl}/lemon/legs');
+    try {
+      final response = await http
+          .post(uri,
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode({
+                'activities': [
+                  for (final a in day.activities.take(20)) a.toJson()
+                ],
+                if (day.hotel != null) 'hotel': day.hotel!.toJson(),
+              }))
+          .timeout(legsTimeout);
+      if (response.statusCode == 200) {
+        return DayLegs.fromJson(
+            jsonDecode(response.body) as Map<String, dynamic>);
+      }
+    } catch (_) {
+      // Falls through to a failed result.
+    }
+    return const DayLegs(failed: true);
   }
 
   /// Mirrors travel_backend/services/itinerary_builder.py: 3-day windows run

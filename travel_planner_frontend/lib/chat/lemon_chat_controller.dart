@@ -32,6 +32,9 @@ class LemonChatController extends ChangeNotifier {
   }
   final LemonApiService _api;
   final ChatSettingsStore _settings;
+
+  /// Travel between one day's stops, for the itinerary (DECISIONS 074 A).
+  Future<DayLegs> loadLegs(ItineraryDay day) => _api.getLegs(day);
   final List<ChatMessage> messages = [];
   final List<ChatTurn> _history = [];
   final String provider = 'auto';
@@ -1042,7 +1045,8 @@ class LemonChatController extends ChangeNotifier {
           messages: List.of(_history),
           provider: provider,
           planSummary: plan == null ? null : planSummary(plan),
-          planDays: plan?.days.length);
+          planDays: plan?.days.length,
+          planDestination: plan?.destination);
       if (_disposed) return;
       if (plan != null) {
         _applyAfterPlan(result);
@@ -1109,13 +1113,18 @@ class LemonChatController extends ChangeNotifier {
 
   static const _afterPlanTrip =
       'If you\'d like to change the trip itself, tap “Edit trip details” below '
-      'and I\'ll plan it again. I can also regenerate a day, swap an activity '
-      'or adjust a day for you, just tell me! ✨';
+      'and I\'ll plan it again. I can also regenerate a day, swap an activity, '
+      'adjust a day, move a stop to another day or set your hotel for you, '
+      'just tell me! ✨';
 
   void _applyAfterPlan(LemonChatResult result) {
     switch (result.intent) {
       case 'edit_plan':
-        _botReply(result.reply);
+        // A move or a hotel change is done at once and says so itself; no
+        // "On it!" first.
+        if (!const ['move_stop', 'set_hotel'].contains(result.edit?.action)) {
+          _botReply(result.reply);
+        }
         _chatEdit = result.edit;
       case 'gibberish' || 'unsafe' || 'off_topic':
         _dropLastUserTurn();
@@ -1136,6 +1145,11 @@ class LemonChatController extends ChangeNotifier {
     final buffer = StringBuffer();
     for (final day in plan.days) {
       buffer.writeln('Day ${day.day}${day.date == null ? '' : ' (${day.date})'}:');
+      if (day.hotel case final hotel?) {
+        // Not a numbered stop: the day starts and ends there (DECISIONS 078).
+        buffer.writeln('  Hotel (start and end): ${hotel.name}'
+            '${hotel.isUsers ? " (the traveller's own)" : ' (suggested by Lemon)'}');
+      }
       for (final (i, a) in day.activities.indexed) {
         buffer.writeln('  ${i + 1}. ${a.time} ${a.activity}'
             '${a.location == null ? '' : ' (${a.location})'}');
@@ -1148,6 +1162,11 @@ class LemonChatController extends ChangeNotifier {
   static String describeEdit(PlanEdit edit) => switch (edit.action) {
         'swap_activity' => 'Swap stop ${edit.stop} on day ${edit.day}',
         'adjust_day' => 'Day ${edit.day}: ${edit.instruction ?? ''}'.trim(),
+        'fix_day' => 'Fix the travel times on day ${edit.day}',
+        'move_stop' =>
+          'Move stop ${edit.stop} from day ${edit.day} to day ${edit.toDay}',
+        'set_hotel' => 'Stay at ${edit.hotel?.name ?? 'another hotel'}'
+            ' for ${daysText(edit.days)}',
         _ => 'Regenerate day ${edit.day}',
       };
 
@@ -1157,12 +1176,20 @@ class LemonChatController extends ChangeNotifier {
   Future<void> requestEdit(PlanEdit edit, {bool fromButton = false}) async {
     final plan = latestItinerary, trip = _lastRequest;
     if (_busy || plan == null || trip == null) return;
+    if (edit.action == 'set_hotel') {
+      _hotelFromChat(edit); // the app sets it itself (DECISIONS 078)
+      return;
+    }
     final old = plan.days.where((d) => d.day == edit.day).firstOrNull;
     if (old == null) return;
     if (fromButton) _user(describeEdit(edit));
     if (plan.providerUsed == 'mock') {
       _bot("This is a demo plan, so I can't edit its days. 🍋 Retry personalized "
           'generation first, then I can tweak any day!');
+      return;
+    }
+    if (edit.action == 'move_stop') {
+      _moveAcross(edit); // no AI needed: the app moves it (DECISIONS 077)
       return;
     }
     if (pendingPreview != null) {
@@ -1215,7 +1242,9 @@ class LemonChatController extends ChangeNotifier {
     if (_busy || preview == null || plan == null) return;
     preview.state = 'accepted';
     pendingPreview = null;
-    final updated = plan.withDay(preview.newDay);
+    // The day keeps the hotel it has now (DECISIONS 078).
+    final now = plan.days.where((d) => d.day == preview.newDay.day).firstOrNull;
+    final updated = plan.withDay(preview.newDay.withHotel(now?.hotel));
     latestItinerary = updated;
     itineraryNotifier.value = updated;
     _echo('Use this');
@@ -1837,10 +1866,16 @@ class LemonChatController extends ChangeNotifier {
     phase = ChatPhase.done;
     nextField = null;
     final missing = result.missingMustVisits;
+    // Time clashes (DECISIONS 074 B): said once here, and on each day.
+    final clashDays = [
+      for (final day in result.days)
+        if (day.warnings.any((w) => w.kind == 'time_clash')) 'Day ${day.day}'
+    ];
     _bot(result.providerUsed == 'mock'
         ? 'A demo itinerary is available. It is a sample, not your personalized trip. You can retry generation.'
         : 'Your adventure has a plan! 🎉 Take a peek at each day - and look out for my little tips along the way. '
             '${missing.isEmpty ? '' : "I couldn't fit ${_join(missing)} in this time. "}'
+            '${clashDays.isEmpty ? '' : 'Heads up: some times clash on ${_join(clashDays)}. You can go ahead with the plan as it is, or regenerate ${clashDays.length == 1 ? 'that day' : 'those days'} later. '}'
             'Want to change something? Just tell me, like “make day 2 more relaxed”, or use the buttons on each day.');
     _changed();
   }
@@ -1900,10 +1935,169 @@ class LemonChatController extends ChangeNotifier {
         : 'A fresh adventure - my favorite kind of blank page! 🍋 Where shall we go this time?');
   }
 
+  // --- Moving stops (DECISIONS 077) ------------------------------------------
+
+  /// The latest move, for the Undo bar; the home screen listens.
+  final moveNotifier = ValueNotifier<StopMove?>(null);
+
+  /// Moves change the plan Lemon reads, so none while she is working on it
+  /// (her answer would refer to the old numbering), and never on a demo.
+  bool get canMoveStops =>
+      !_busy &&
+      latestItinerary != null &&
+      latestItinerary!.providerUsed != 'mock';
+
+  /// Moves stop [from] to [to] (0-based) on [day]. Returns null when done,
+  /// or why it couldn't.
+  String? moveStop(int day, int from, int to) {
+    final plan = latestItinerary;
+    if (plan == null || plan.providerUsed == 'mock') {
+      return "A demo plan's stops can't be moved.";
+    }
+    if (_busy) return 'Lemon is working on your plan. Try again in a moment.';
+    final old = plan.days.where((d) => d.day == day).firstOrNull;
+    if (old == null ||
+        from == to ||
+        from < 0 ||
+        to < 0 ||
+        from >= old.activities.length ||
+        to >= old.activities.length) {
+      return null;
+    }
+    final moved = moveWithinDay(old, from, to);
+    final stop = moved.activities[to];
+    _applyMove(plan, plan.withDay(moved),
+        'Moved ${_stopName(stop)} to ${stop.time}', {day});
+    return null;
+  }
+
+  /// "Move stop 2 from day 1 to day 3" in the chat.
+  void _moveAcross(PlanEdit edit) {
+    final plan = latestItinerary;
+    final from = plan?.days.where((d) => d.day == edit.day).firstOrNull;
+    final to = plan?.days.where((d) => d.day == edit.toDay).firstOrNull;
+    final index = (edit.stop ?? 0) - 1;
+    if (plan == null || from == null || to == null) {
+      _bot("I couldn't find that day in your plan. 🗓️ Which day should it go to?");
+      return;
+    }
+    if (index < 0 || index >= from.activities.length) {
+      _bot('Day ${edit.day} has ${from.activities.length} '
+          'stop${from.activities.length == 1 ? '' : 's'}. 🔁 Which one should I move?');
+      return;
+    }
+    final stop = from.activities[index];
+    if (from.activities.length == 1) {
+      _bot('${_stopName(stop)} is the only stop on day ${edit.day}, so I kept it '
+          'there. 🍋 I can swap it for something else instead, if you like!');
+      return;
+    }
+    final (left, added, _) = moveAcrossDays(from, index, to);
+    _applyMove(plan, plan.withDays([left, added]),
+        'Moved ${_stopName(stop)} to day ${edit.toDay}', {edit.day, edit.toDay!});
+    _bot('Done! ✨ ${_stopName(stop)} is now on day ${edit.toDay} at ${stop.time}. '
+        'Tap Undo on the itinerary if you change your mind.');
+  }
+
+  void _applyMove(ItineraryResponse before, ItineraryResponse after,
+      String text, Set<int> days) {
+    // A waiting preview of a day that just changed would undo the move if
+    // accepted, so it is set aside (Lemon never edits an old version).
+    final preview = pendingPreview;
+    if (preview != null && days.contains(preview.edit.day)) {
+      preview.state = 'kept';
+      pendingPreview = null;
+      _bot('I set aside my new take on day ${preview.edit.day}, since you '
+          'just changed that day. 🍋 Ask me again anytime!');
+    }
+    latestItinerary = after;
+    itineraryNotifier.value = after;
+    moveNotifier.value = StopMove(text, before, after);
+    _changed();
+  }
+
+  /// Undo on the bar: only the latest move, and only while the plan is still
+  /// as that move left it. Returns false when it can't.
+  bool undoMove() {
+    final move = moveNotifier.value;
+    if (_busy || move == null || !identical(latestItinerary, move.after)) {
+      return false;
+    }
+    latestItinerary = move.before;
+    itineraryNotifier.value = move.before;
+    moveNotifier.value = null;
+    _changed();
+    return true;
+  }
+
+  // --- The hotel (DECISIONS 078) -----------------------------------------------
+
+  /// "day 3", "days 3 and 4", "days 2 to 5", or "the whole trip" when empty.
+  static String daysText(List<int> days) {
+    final sorted = days.toSet().toList()..sort();
+    if (sorted.isEmpty) return 'the whole trip';
+    if (sorted.length == 1) return 'day ${sorted.single}';
+    final run = sorted.last - sorted.first == sorted.length - 1;
+    if (run && sorted.length > 2) return 'days ${sorted.first} to ${sorted.last}';
+    return 'days ${sorted.sublist(0, sorted.length - 1).join(', ')} and ${sorted.last}';
+  }
+
+  /// "Change hotel…" on the itinerary: [hotel] on every day (or [days]).
+  /// Returns null when done, or why it couldn't. Undo as for moves.
+  String? setHotel(TripHotel hotel, {List<int> days = const []}) {
+    final plan = latestItinerary;
+    if (plan == null || plan.providerUsed == 'mock') {
+      return "A demo plan's hotel can't be changed.";
+    }
+    if (_busy) return 'Lemon is working on your plan. Try again in a moment.';
+    final targets = days.isEmpty ? [for (final d in plan.days) d.day] : days;
+    if (plan.days
+        .where((d) => targets.contains(d.day))
+        .every((d) => hotel.sameAs(d.hotel))) {
+      return null; // nothing changes
+    }
+    _applyMove(plan, plan.withHotel(hotel, onDays: days),
+        'Now staying at ${hotel.name} for ${daysText(days)}', targets.toSet());
+    return null;
+  }
+
+  /// "We're staying at X on days 3 and 4" in the chat; the server already
+  /// found X on the map.
+  void _hotelFromChat(PlanEdit edit) {
+    final plan = latestItinerary!, hotel = edit.hotel;
+    if (plan.providerUsed == 'mock') {
+      _bot("This is a demo plan, so I can't set its hotel. 🍋 Retry personalized "
+          "generation first, then tell me where you're staying!");
+      return;
+    }
+    if (hotel == null) return;
+    final known = {for (final d in plan.days) d.day};
+    final wrong = edit.days.where((d) => !known.contains(d)).toList();
+    if (wrong.isNotEmpty) {
+      _bot('Your plan has ${plan.days.length} '
+          'day${plan.days.length == 1 ? '' : 's'}. 🗓️ Which days are you staying there?');
+      return;
+    }
+    setHotel(hotel, days: edit.days);
+    _bot('Done! 🏨 ${hotel.name} is now your hotel for ${daysText(edit.days)}. '
+        'Tap Undo on the itinerary if you change your mind.');
+  }
+
+  static String _stopName(ItineraryActivity stop) =>
+      stop.location?.isNotEmpty == true ? stop.location! : stop.activity;
+
   @override
   void dispose() {
     _disposed = true;
     itineraryNotifier.dispose();
+    moveNotifier.dispose();
     super.dispose();
   }
+}
+
+/// A move of a stop (DECISIONS 077) or a hotel change (078), for Undo.
+class StopMove {
+  final String text;
+  final ItineraryResponse before, after;
+  const StopMove(this.text, this.before, this.after);
 }

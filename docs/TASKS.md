@@ -4,7 +4,76 @@
 
 Reconstructed on 2026-10-08 from current source. The initial task authorized documentation only. Subsequent repairs were separately authorized; unchecked work remains a proposed backlog. KI identifiers refer to `KNOWN_ISSUES.md`. Sections are chronological; items completed by later batches were ticked on 2026-10-17 with a pointer to the batch that did them.
 
-## Open work snapshot — 2026-11-16 — next up: build DECISIONS 074 (itinerary: travel, reachability, moving stops, map)
+## Open work snapshot — 2026-12-04 (hotel built as DECISIONS 078) — next up: the user looks at A, B, C and the hotel in the app, then decides D
+
+- [x] **Hotel at the start and end of every day (DECISIONS 078)**, after the user's choices and "go ahead". Lemon suggests the hotel nearest the plan's places; Change hotel for the whole trip; some days or another hotel through the chat (`set_hotel`); Undo; travel rows out and back. Backend 297 of 297 offline, frontend 249 of 249, analyze clean, web build passes. Not seen in the running app. A few live Geoapify Places requests were probably sent by one test run before the search was stubbed (TESTING).
+- [x] Reported to the user, including the accidental live Places requests (2026-12-05). Docs and HANDOVER.md brought up to date for a fresh session.
+- [ ] **The user's look in the running app.** Restart the backend, hot-restart the app and plan a **new** trip. Check:
+  - A: travel rows, the walking tag, Other ways and the estimates note;
+  - B: warning boxes, Fix this day and the time-clash message;
+  - C: drag, Move to…, the Undo bar and "move stop 2 from day 1 to day 3" in the chat;
+  - Hotel: the start and end rows, the travel rows out and back, Change hotel and Undo, and "we're staying at <hotel> on days 2 and 3" in the chat.
+- [ ] **Decide D with the user next** (they asked to discuss it after the hotel). Google is out (075), so the 074 `google_maps_flutter` authorization is void. Options:
+  - an OpenStreetMap-based package (a new dependency, which needs approval);
+  - or only an "Open in maps" link.
+
+  Settle it, plan it in full, and wait for the go-ahead.
+- [ ] **Later (the user):** KI-41, meals at a set place (options in the snapshot below; nothing chosen).
+- [ ] Still open from phase 3:
+  - the phase 3 app check;
+  - the Osaka re-run (KI-37);
+  - the fifth-run retest;
+  - Scripts 1–4 and 6–9.
+- [ ] Phase 4 (videos), after D.
+- [ ] Commit only when the user asks (last commit `e5bb2b0`; 074 A–C and 075–078 uncommitted).
+
+## Superseded — open work snapshot — 2026-12-04 (074 C built as DECISIONS 077) — next up: the user looks at A, B and C in the app, then decides D
+
+- [x] **Moving stops built (DECISIONS 077)**, after the user approved the mockup: https://claude.ai/artifact/BUQiypDEYrzGqFwuhycFxb. It covers:
+  - within a day: drag, or ⋮ → Move to…;
+  - across days: through Lemon in the chat (`move_stop`);
+  - Undo for the latest move;
+  - Lemon always reading the newest plan.
+
+  Backend 279 of 279 offline, frontend 231 of 231 (incl. the stale-legs fix after the user's check), analyze clean, web build passes. Not seen in the running app.
+- [ ] **The user's look in the running app** (restart the backend, hot-restart the app). Check:
+  - A: travel rows, walking tag, Other ways;
+  - B: warning boxes, Fix this day, the time-clash message;
+  - C: drag, Move to…, the Undo bar, and "move stop 2 from day 1 to day 3" in the chat.
+- [ ] **Later (the user, 2026-12-04): meals at a set place** (KI-41). A meal with no set place sits between two places, and the travel row times only the direct trip (e.g. Busan Harbor Bridge → National Maritime Museum, 14 min by taxi), not the detour to wherever the traveller eats. Options discussed:
+  1. label the row as a direct trip that leaves out the meal;
+  2. Lemon gives each meal an area or a specific restaurant/café, so it can be routed (the user: hold specific restaurant or café places for later);
+  3. hide the time when a meal sits in between.
+
+  Nothing chosen or built yet.
+- [ ] **Decide D** (a map without Google: e.g. an OpenStreetMap-based package, which needs the user's approval for a new dependency, or the "Open in Google Maps" link only).
+- [ ] Still open from phase 3: the phase 3 app check, the Osaka re-run (KI-37), the fifth-run retest, Scripts 1–4 and 6–9. Phase 4 (videos) after 074.
+- [ ] Commit only when the user asks.
+
+## Superseded — open work snapshot — 2026-12-04 (074 part B built) — next up: the user looks at A and B in the app
+
+- [x] **074 part B built** (the user's choices: 60 km/h estimate plus an "all times are estimates" note; walking counts and is recommended under 2 km with Other ways; time clashes get a warning saying "go ahead or regenerate this day later", with no retry). Backend 277 of 277 offline, frontend 213 of 213, analyze clean, web build passes. Not seen in the running app; no live `fix_day` rewrite.
+- [x] One live Geoapify `transit` call (the user's request): Kyoto returned 400 "too far from a transit stop". The user said to leave it.
+- [ ] **The user's look in the running app** (restart the backend, hot-restart the app). Plan a trip and check:
+  - the travel rows, the Lemon walking tag and Other ways;
+  - the estimates note;
+  - a warning box (e.g. ask for two far-apart places close together in time) and Fix this day;
+  - Lemon's message when times clash.
+- [ ] Then part C (moving stops), and a decision on D (map without Google).
+- [ ] Still open from phase 3: the phase 3 app check, the Osaka re-run (KI-37), the fifth-run retest, Scripts 1–4 and 6–9. Phase 4 (videos) after 074.
+- [ ] Commit only when the user asks.
+
+## Superseded — open work snapshot — 2026-12-04 (074 part A built) — next up: the user looks at the travel rows
+
+- [x] **No Google, nothing billed (DECISIONS 075).** The user ruled out Google services entirely. Routing stays on Geoapify for good, bus/subway stays an estimate with no stations or lines, and part D (the map) needs a new choice before it is built.
+- [x] **074 part A built:** `POST /lemon/legs` and the travel rows on the itinerary. Backend 251 of 251 offline, frontend 199 of 199, analyze clean, web build passes. No live routing call; not seen in the running app.
+- [ ] **The user's look in the running app** (restart the backend: new route `/lemon/legs`; hot-restart the app). Plan a trip and check the rows between stops, the "No set place" notes on meals, "From …" after a meal, and an Unverified stop.
+- [ ] Optional, needs the user's authorization: one live routing check (3 Geoapify credits) to confirm the response format and whether `approximated_transit` returns routes in a real city.
+- [ ] Then part B (reachability and auto-fix), C (moving stops), and a decision on D (map without Google).
+- [ ] Still open from phase 3: the phase 3 app check, the Osaka re-run (KI-37), the fifth-run retest, Scripts 1–4 and 6–9. Phase 4 (videos) after 074.
+- [ ] Commit only when the user asks.
+
+## Superseded — open work snapshot — 2026-11-16 — next up: build DECISIONS 074 (itinerary: travel, reachability, moving stops, map)
 
 - [x] **DECISIONS 074 settled with the user** (not built; the user said to save it for next session). It covers:
   - travel times between stops on foot, by taxi and by bus/subway (Geoapify now, Google later);

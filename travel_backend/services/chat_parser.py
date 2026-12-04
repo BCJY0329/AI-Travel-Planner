@@ -37,6 +37,7 @@ from services.place_check import Lookup, check_destination
 from services.text_sanitize import strip_markdown
 from services.link_preview import strip_links
 from models.chat import PlanEdit
+from models.itinerary import TripHotel
 
 # A must-visit check: (place name, destination) -> {name, place_id, lat, lon},
 # None when not found there; raises when the lookup itself is unavailable.
@@ -96,7 +97,12 @@ giving trip details).
 - edit: only when intent is "edit_plan", otherwise null. {{"action": "regenerate_day" (a fresh plan \
 for the day), "swap_activity" (replace ONE activity) or "adjust_day" (change the day as described), \
 "day": the day number, "stop": the stop number for swap_activity (from the numbered plan) or null, \
-"instruction": the change in a few words, or null}}. Use null for "day" if they did not say which day.
+"instruction": the change in a few words, or null}}. Use null for "day" if they did not say which day. \
+To move ONE stop to a different day, use {{"action": "move_stop", "day": the day it is on now, "stop": \
+its stop number on that day (from the numbered plan), "to_day": the day it should go to}}. \
+When they say where they are staying ("we're at the Lotte Hotel on days 3 and 4", "change our hotel \
+to X"), use {{"action": "set_hotel", "hotel_name": the hotel as they wrote it, with any area or \
+address they gave, "days": the day numbers it is for, or [] for the whole trip, "day": null}}.
 - ready: true only if the latest message clearly confirms ("yes", "plan it", "looks good") right after \
 you summarized a trip that has a destination and both dates.
 - next_field: the first missing of "destination", "start_date", "end_date"; "confirm" when all three \
@@ -236,7 +242,8 @@ async def parse_chat(request: LemonChatRequest, place_lookup: Optional[Lookup] =
     return await _finalize(result, check_place=not explicit_mock, lookup=place_lookup,
                            spot_lookup=spot_lookup, has_plan=has_plan, plan_days=request.plan_days,
                            latest=latest.content if latest is not None and latest.role == "user" else "",
-                           user_messages=[m.content.strip() for m in request.messages if m.role == "user"])
+                           user_messages=[m.content.strip() for m in request.messages if m.role == "user"],
+                           plan_destination=request.plan_destination)
 
 
 async def _default_spot_finder(name: str, destination: str) -> Optional[dict]:
@@ -319,7 +326,8 @@ def _required_next(result: LemonChatResponse) -> str:
 
 PLAN_QUESTION_REPLY = (
     "Ooh, great question! 🍋 I don't have that feature just yet, but it's coming soon! ✨ "
-    "For now I can tweak your plan for you: regenerate a day, swap an activity or adjust a day. "
+    "For now I can tweak your plan for you: regenerate a day, swap an activity, adjust a day, move a stop to another day "
+    "or set your hotel. "
     "Just say the word! 🗺️")
 PLAN_QUESTION_REPLY_NO_PLAN = (
     "Ooh, great question! 🍋 I don't have that feature just yet, but it's coming soon! ✨ "
@@ -333,6 +341,15 @@ def _edit_reply(edit: Optional[PlanEdit], plan_days: Optional[int], latest: str)
     """(edit, reply) after checking what the traveller asked to change."""
     if edit is None:
         return None, "Which day should I change? 🗓️ Tell me the day number, like \"day 2\"."
+    if edit.action == "set_hotel":
+        edit.hotel = None  # set only once the server finds it on the map
+        if not (edit.hotel_name or "").strip():
+            return None, ("Which hotel are you staying at? 🏨 Tell me its name, and the area or street "
+                          "if you know it.")
+        if plan_days and any(d > plan_days for d in edit.days):
+            return None, (f"Your plan has {plan_days} day{'s' if plan_days != 1 else ''}. 🗓️ "
+                          "Which days are you staying there?")
+        return edit, ""  # the reply comes after the map check (_check_hotel)
     if plan_days and edit.day > plan_days:
         return None, (f"Your plan has {plan_days} day{'s' if plan_days != 1 else ''}. 🗓️ "
                       "Which day should I change?")
@@ -343,9 +360,55 @@ def _edit_reply(edit: Optional[PlanEdit], plan_days: Optional[int], latest: str)
         edit.instruction = latest.strip()[:300] or None
         if not edit.instruction:
             return None, f"What would you like to change on day {edit.day}? ✨"
+    if edit.action == "move_stop":
+        if edit.stop is None:
+            return None, (f"Which stop on day {edit.day} should I move? 🔁 "
+                          "Tell me the stop number, like \"stop 2\".")
+        if edit.to_day is None or edit.to_day == edit.day:
+            return None, f"Which day should stop {edit.stop} go to? 🗓️"
+        if plan_days and edit.to_day > plan_days:
+            return None, (f"Your plan has {plan_days} day{'s' if plan_days != 1 else ''}. 🗓️ "
+                          f"Which day should stop {edit.stop} go to?")
+        return edit, f"On it! 🍋 Moving stop {edit.stop} from day {edit.day} to day {edit.to_day}."
     if edit.action == "swap_activity":
         return edit, f"On it! 🍋 Let me find something new for stop {edit.stop} on day {edit.day}."
     return edit, f"On it! 🍋 Let me rework day {edit.day} for you."
+
+
+HOTEL_UNCHECKED_REPLY = ("I can't check hotels on the map right now. 🏨 "
+                         "Please try again in a moment.")
+
+
+def days_text(days: List[int]) -> str:
+    if not days:
+        return "the whole trip"
+    if len(days) == 1:
+        return f"day {days[0]}"
+    if days == list(range(days[0], days[-1] + 1)) and len(days) > 2:
+        return f"days {days[0]} to {days[-1]}"
+    return "days " + ", ".join(str(d) for d in days[:-1]) + f" and {days[-1]}"
+
+
+async def _check_hotel(edit: PlanEdit, destination: str,
+                       spot_lookup: Optional[SpotFinder]) -> tuple:
+    """(edit, reply) for set_hotel: the hotel must be found near the plan's
+    destination before the app changes anything (DECISIONS 078)."""
+    name = (edit.hotel_name or "").strip()[:200]
+    if spot_lookup is None or not destination:
+        return None, HOTEL_UNCHECKED_REPLY
+    try:
+        found = await asyncio.wait_for(spot_lookup(name, destination), SPOT_CHECK_SECONDS)
+    except Exception as e:
+        logger.info("Hotel check unavailable (%s)", type(e).__name__)
+        return None, HOTEL_UNCHECKED_REPLY
+    place = destination.split(",")[0].strip()
+    if not found or not isinstance(found.get("lat"), (int, float)) or not isinstance(found.get("lon"), (int, float)):
+        return None, (f"Hmm, I couldn't find \"{name}\" near {place} on the map. 🏨 Could you add the "
+                      "area or street, like \"Lotte Hotel, Seomyeon\"?")
+    edit.hotel = TripHotel(name=str(found.get("name") or name)[:200], lat=found["lat"], lon=found["lon"],
+                           place_id=found.get("place_id"), source="user")
+    edit.hotel_name = name
+    return edit, f"On it! 🏨 Setting {edit.hotel.name} as your hotel for {days_text(edit.days)}."
 
 
 async def _check_must_visit(result: LemonChatResponse, spot_lookup: Optional[SpotFinder]) -> None:
@@ -403,7 +466,8 @@ async def _finalize(result: LemonChatResponse, check_place: bool,
                     lookup: Optional[Lookup] = None, today: Optional[date] = None,
                     spot_lookup: Optional[SpotFinder] = None, has_plan: bool = False,
                     plan_days: Optional[int] = None, latest: str = "",
-                    user_messages: Optional[List[str]] = None) -> LemonChatResponse:
+                    user_messages: Optional[List[str]] = None,
+                    plan_destination: Optional[str] = None) -> LemonChatResponse:
     today = today or date.today()
     problems: List[str] = []
 
@@ -480,6 +544,9 @@ async def _finalize(result: LemonChatResponse, check_place: bool,
     elif result.intent == "edit_plan":
         if has_plan:
             result.edit, result.reply = _edit_reply(result.edit, plan_days, latest)
+            if result.edit is not None and result.edit.action == "set_hotel":
+                result.edit, result.reply = await _check_hotel(
+                    result.edit, (plan_destination or result.destination or "").strip(), spot_lookup)
         else:
             result.edit, result.reply = None, EDIT_NEEDS_PLAN_REPLY
     else:
@@ -583,7 +650,14 @@ _SWAP_RE = re.compile(r"\b(?:swap|replace|change)\s+(?:out\s+)?(?:stop|activity)
 _SWAP_REVERSED_RE = re.compile(r"\bday\s*(\d{1,2})\D{0,12}\b(?:swap|replace|change)\s+(?:out\s+)?(?:stop|activity)\s*(?:#|no\.?\s*)?(\d{1,2})\b", re.IGNORECASE)
 _ADJUST_RE = re.compile(r"\bday\s*(\d{1,2})\b.*\b(more|less|fewer|add|remove|drop|include|calmer|busier|relax|chill|lighter|easier|earlier|later|instead|without)\b"
                         r"|\b(more|less|fewer|add|remove|drop|include|calmer|busier|lighter|easier|earlier|later)\b.*\bday\s*(\d{1,2})\b", re.IGNORECASE)
-_EDIT_WORDS_RE = re.compile(r"\b(regenerate|redo|remake|swap|replace|change|adjust|rework)\b.*\b(day|stop|activity|plan|itinerary)\b", re.IGNORECASE)
+_MOVE_RE = re.compile(r"\bmove\s+(?:stop|activity)\s*(?:#|no\.?\s*)?(\d{1,2})\s+(?:on|of|in|from)\s+day\s*(\d{1,2})\s+(?:to|onto|into)\s+day\s*(\d{1,2})\b", re.IGNORECASE)
+_EDIT_WORDS_RE = re.compile(r"\b(regenerate|redo|remake|swap|replace|change|adjust|rework|move)\b.*\b(day|stop|activity|plan|itinerary|hotel)\b", re.IGNORECASE)
+# set_hotel (DECISIONS 078): "we're staying at X (on days 3 and 4)", "change our hotel to X".
+_HOTEL_RE = re.compile(
+    r"\b(?:(?:i'?m|i am|we'?re|we are|we'?ll be|i'?ll be)\s+(?:staying|sleeping|booked)\s+at"
+    r"|(?:change|switch|set)\s+(?:the|my|our)\s+hotel\s+to)\s+(?P<name>.+?)"
+    r"(?:\s+(?:on|for)\s+(?P<days>days?\b.*?))?\s*[.!]?\s*$", re.IGNORECASE)
+_DAY_RANGE_RE = re.compile(r"(\d{1,2})\s*(?:-|–|to|through|until)\s*(\d{1,2})", re.IGNORECASE)
 _QUESTION_RE = re.compile(r"\?\s*$|^\W*(what|how|is|are|can|could|should|when|where|which|do|does|will|would|who|why)\b", re.IGNORECASE)
 
 
@@ -604,7 +678,25 @@ def _find_must_visit(text: str) -> List[str]:
     return names
 
 
+def _hotel_days(text: str) -> List[int]:
+    days = []
+    for a, b in _DAY_RANGE_RE.findall(text):
+        if int(a) <= int(b):
+            days += range(int(a), int(b) + 1)
+    days += [int(n) for n in re.findall(r"\d{1,2}", _DAY_RANGE_RE.sub(" ", text))]
+    return sorted({d for d in days if 1 <= d <= 30})
+
+
 def _find_edit(text: str) -> Optional[dict]:
+    match = _HOTEL_RE.search(text.strip())
+    if match:
+        name = re.sub(r"^the\s+", "", match.group("name").strip(), flags=re.IGNORECASE)
+        return {"action": "set_hotel", "hotel_name": name[:200],
+                "days": _hotel_days(match.group("days") or "")}
+    match = _MOVE_RE.search(text)
+    if match:
+        return {"action": "move_stop", "stop": int(match.group(1)), "day": int(match.group(2)),
+                "to_day": int(match.group(3))}
     match = _SWAP_RE.search(text)
     if match:
         return {"action": "swap_activity", "day": int(match.group(2)), "stop": int(match.group(1))}

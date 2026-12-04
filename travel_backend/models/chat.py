@@ -1,5 +1,7 @@
 from typing import List, Literal, Optional
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from models.itinerary import TripHotel
 
 
 class ChatTurn(BaseModel):
@@ -18,6 +20,9 @@ class LemonChatRequest(BaseModel):
     # can tell an edit request ("swap the museum on day 3") from trip details.
     plan_summary: Optional[str] = Field(None, max_length=8000)
     plan_days: Optional[int] = Field(None, ge=1, le=30, description="Number of days in the current plan")
+    # The plan's destination, so a hotel named in the chat can be checked near
+    # it (DECISIONS 078).
+    plan_destination: Optional[str] = Field(None, max_length=120)
 
 
 # What kind of message the traveller's latest turn was (DECISIONS 059).
@@ -27,7 +32,9 @@ INTENTS = ('trip', 'small_talk', 'off_topic', 'gibberish', 'unsafe',
            # the trip (answered with "coming soon" for now).
            'edit_plan', 'plan_question')
 PACES = ('relaxed', 'balanced', 'packed')
-EDIT_ACTIONS = ('regenerate_day', 'swap_activity', 'adjust_day')
+# 'move_stop' (DECISIONS 077): one stop to another day; the app moves it itself.
+# 'set_hotel' (DECISIONS 078): where the traveller stays, for some days or all.
+EDIT_ACTIONS = ('regenerate_day', 'swap_activity', 'adjust_day', 'move_stop', 'set_hotel')
 # Fields the reader can fill in by inference rather than plain statement.
 INFERABLE_FIELDS = ('travelers', 'budget_level', 'interests', 'end_date', 'pace')
 
@@ -46,10 +53,36 @@ class MustVisitPlace(BaseModel):
 
 class PlanEdit(BaseModel):
     """What the traveller asked to change in the existing plan."""
-    action: Literal['regenerate_day', 'swap_activity', 'adjust_day']
-    day: int = Field(..., ge=1, le=30)
+    action: Literal['regenerate_day', 'swap_activity', 'adjust_day', 'move_stop', 'set_hotel']
+    # Required for every action but set_hotel.
+    day: Optional[int] = Field(None, ge=1, le=30)
     stop: Optional[int] = Field(None, ge=1, le=20)
+    # move_stop: the day the stop goes to.
+    to_day: Optional[int] = Field(None, ge=1, le=30)
     instruction: Optional[str] = Field(None, max_length=300)
+    # set_hotel (DECISIONS 078): the hotel as the traveller named it, and the
+    # days it is for (empty: the whole trip). `hotel` is set by the server
+    # once the name is found on the map, never taken from a model.
+    hotel_name: Optional[str] = Field(None, max_length=200)
+    days: List[int] = Field(default_factory=list, max_length=30)
+    hotel: Optional[TripHotel] = None
+
+    @field_validator('days', mode='before')
+    @classmethod
+    def plan_days_only(cls, value):
+        if not isinstance(value, list):
+            return []
+        days = []
+        for item in value:
+            if isinstance(item, int) and not isinstance(item, bool) and 1 <= item <= 30 and item not in days:
+                days.append(item)
+        return sorted(days)
+
+    @model_validator(mode='after')
+    def needs_day(self):
+        if self.action != 'set_hotel' and self.day is None:
+            raise ValueError('Which day?')
+        return self
 
 
 class LemonChatResponse(BaseModel):

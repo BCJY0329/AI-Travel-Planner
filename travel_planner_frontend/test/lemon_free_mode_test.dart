@@ -10,6 +10,9 @@ import 'package:travel_planner_frontend/services/lemon_api_service.dart';
 import 'package:travel_planner_frontend/widgets/lemon_chat_panel.dart';
 
 class QueueLemonApi extends LemonApiService {
+  // Travel legs (DECISIONS 074 A), offline.
+  @override
+  Future<DayLegs> getLegs(ItineraryDay day) async => const DayLegs();
   // Phase 2 calls (DECISIONS 069), offline.
   SpotsResult spots = const SpotsResult(status: 'none', destination: '');
   final List<PlanEdit> edits = [];
@@ -39,7 +42,8 @@ class QueueLemonApi extends LemonApiService {
       {required List<ChatTurn> messages,
       required String provider,
       String? planSummary,
-      int? planDays}) async {
+      int? planDays,
+      String? planDestination}) async {
     histories.add(List.of(messages));
     return replies.isEmpty
         ? LemonChatResult(reply: 'Tell me more!')

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../chat/lemon_chat_controller.dart';
 import '../config/app_theme.dart';
+import '../models/itinerary_models.dart' show TripHotel;
 import '../widgets/focus_ring.dart';
 import '../widgets/lemon_bubble.dart';
 import '../widgets/lemon_brand.dart';
@@ -47,15 +48,58 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _chat.itineraryNotifier.addListener(_updated);
+    _chat.moveNotifier.addListener(_moved);
   }
 
   void _updated() {
     if (mounted) setState(() {});
   }
 
+  /// The Undo bar after any move: drag, Move to… or the chat (DECISIONS 077),
+  /// and after a hotel change (078).
+  void _moved() {
+    final move = _chat.moveNotifier.value;
+    if (!mounted || move == null) return;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+          content: Text(move.text),
+          action: SnackBarAction(
+              label: 'Undo',
+              onPressed: () {
+                if (!_chat.undoMove()) {
+                  messenger.showSnackBar(const SnackBar(
+                      content: Text(
+                          "Can't undo that now: the plan has changed since.")));
+                }
+              })));
+  }
+
+  /// A move from the itinerary; a reason it couldn't happen shows as a bar.
+  void _moveStop(int day, int from, int to) {
+    final problem = _chat.moveStop(day, from, to);
+    if (problem != null && mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(problem)));
+    }
+  }
+
+  /// "Change hotel" on the itinerary (DECISIONS 078); Undo as for moves.
+  void _setHotel(TripHotel hotel) {
+    final problem = _chat.setHotel(hotel);
+    if (problem != null && mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(problem)));
+    }
+  }
+
   @override
   void dispose() {
     _chat.itineraryNotifier.removeListener(_updated);
+    _chat.moveNotifier.removeListener(_moved);
     _chat.dispose();
     super.dispose();
   }
@@ -206,6 +250,9 @@ class _HomeScreenState extends State<HomeScreen> {
                                         _chat.requestEdit(edit,
                                             fromButton: true);
                                       },
+                                      legsFor: _chat.loadLegs,
+                                      onMove: _moveStop,
+                                      onHotel: _setHotel,
                                       photos: _photos)),
                             ]))),
                     if (!_open)
