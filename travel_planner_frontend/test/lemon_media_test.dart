@@ -17,6 +17,17 @@ import 'package:travel_planner_frontend/services/photo_picker.dart';
 import 'package:travel_planner_frontend/widgets/lemon_chat_panel.dart';
 
 class MediaApi extends LemonApiService {
+  // Lemon's hotel check (DECISIONS 079), offline.
+  final List<(String, String)> hotelChecks = [];
+  HotelCheck Function(String name)? hotelAnswer;
+  @override
+  Future<HotelCheck> checkHotel(String name, String destination) async {
+    hotelChecks.add((name, destination));
+    return hotelAnswer?.call(name) ??
+        const HotelCheck(
+            status: 'unavailable',
+            reply: LemonApiService.hotelUnavailableReply);
+  }
   // Travel legs (DECISIONS 074 A), offline.
   @override
   Future<DayLegs> getLegs(ItineraryDay day) async => const DayLegs();
@@ -124,6 +135,7 @@ LemonChatResult kyoto() => LemonChatResult(
     destinationStatus: 'verified',
     startDate: iso(start),
     endDate: iso(start.add(const Duration(days: 2))),
+    hotelChoice: 'lemon',
     nextField: 'confirm');
 
 bool said(LemonChatController c, String text) =>
@@ -352,16 +364,16 @@ void main() {
         final picker = FakePicker(2);
         await pumpPanel(tester, c, width: width, picker: picker);
 
-        await tester.tap(find.byTooltip('Add photos (up to 3)'));
+        await tester.tap(find.text('Add photos'));
         await tester.pumpAndSettle();
         expect(picker.limits, [3]);
         expect(c.pendingPhotos.length, 2);
         expect(find.text("Photos are only used to find places and aren't kept."), findsOneWidget);
-        await tester.tap(find.byTooltip('Remove photo 2'));
+        await tester.tap(find.bySemanticsLabel('Remove photo 2'));
         await tester.pumpAndSettle();
         expect(c.pendingPhotos.length, 1);
 
-        await tester.tap(find.byTooltip('Send message'));
+        await tester.tap(find.text('Send'));
         await tester.pumpAndSettle();
         expect(api.mediaCalls.single.$1, 1);
 
@@ -420,9 +432,9 @@ void main() {
       final api = MediaApi();
       final c = free(api);
       await pumpPanel(tester, c, picker: FakePicker(1));
-      await tester.tap(find.byTooltip('Add photos (up to 3)'));
+      await tester.tap(find.text('Add photos'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Send message'));
+      await tester.tap(find.text('Send'));
       await tester.pumpAndSettle();
       expect(api.mediaCalls.length, 1);
       expect(find.text('Nothing here.'), findsOneWidget);

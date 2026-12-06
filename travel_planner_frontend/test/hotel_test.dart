@@ -76,6 +76,7 @@ Future<LemonChatController> withPlan(HotelApi api) async {
       destination: 'Busan',
       startDate: startIso,
       endDate: endIso,
+      hotelChoice: 'lemon',
       destinationStatus: 'verified',
       nextField: 'confirm'));
   final c = free(api);

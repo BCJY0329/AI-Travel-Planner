@@ -52,6 +52,7 @@ Future<LemonChatController> withPlan(TwoDayApi api) async {
       destination: 'Kyoto',
       startDate: startIso,
       endDate: endIso,
+      hotelChoice: 'lemon',
       destinationStatus: 'verified',
       nextField: 'confirm'));
   final c = free(api);

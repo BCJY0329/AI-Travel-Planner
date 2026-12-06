@@ -36,13 +36,15 @@ from services.llm_providers.auto_provider import AutoProvider
 from services.place_check import Lookup, check_destination
 from services.text_sanitize import strip_markdown
 from services.link_preview import strip_links
-from models.chat import PlanEdit
-from models.itinerary import TripHotel
+from models.chat import HotelCheckResponse, PlanEdit
 
 # A must-visit check: (place name, destination) -> {name, place_id, lat, lon},
 # None when not found there; raises when the lookup itself is unavailable.
 SpotFinder = Callable[[str, str], Awaitable[Optional[dict]]]
 SPOT_CHECK_SECONDS = 10.0
+# Lemon's hotel fact check (DECISIONS 079): (hotel name, destination) -> result.
+HotelChecker = Callable[[str, str], Awaitable[HotelCheckResponse]]
+HOTEL_CHECK_SECONDS = 15.0
 
 logger = logging.getLogger("lemon_ai")
 
@@ -79,7 +81,14 @@ such as "Vegetarian food". "with kids" adds "Family-friendly". Empty if none men
 museums, neighbourhoods, restaurants), written as they named them, for example ["Louvre", "Eiffel \
 Tower"]. Not the destination itself, not general wishes ("good food"). Empty if none.
 - spots_to_lemon: true only when the LATEST message leaves the choice of places to visit to you \
-("up to you", "surprise me", "you pick", "whatever you recommend"). Otherwise false.
+("up to you", "surprise me", "you pick", "whatever you recommend"). Otherwise false. Never true when \
+the message answers your question about the hotel.
+- hotel_name: only when there is no plan yet: the hotel (or guest house, hostel...) the traveller \
+says they booked or are staying at for the trip, as they wrote it, with any area or street they gave \
+("Lotte Hotel, Myeongdong"). Not a must-visit place. Null if none. A newer answer replaces an older one.
+- hotel_choice: "own" when they named their hotel; "lemon" when they leave the hotel to you, have \
+not booked one yet, or want to skip the question ("you pick", "not yet", "no", "no idea", "skip", \
+"just plan it"); null if the hotel never came up. Their latest answer wins.
 - inferred: the names of fields you filled by inference rather than plain statement \
 (any of "travelers", "budget_level", "interests", "end_date", "pace"). Empty if none. A number of \
 people the traveller gave is stated, not inferred; an end date worked out from a stated start and a \
@@ -105,15 +114,18 @@ to X"), use {{"action": "set_hotel", "hotel_name": the hotel as they wrote it, w
 address they gave, "days": the day numbers it is for, or [] for the whole trip, "day": null}}.
 - ready: true only if the latest message clearly confirms ("yes", "plan it", "looks good") right after \
 you summarized a trip that has a destination and both dates.
-- next_field: the first missing of "destination", "start_date", "end_date"; "confirm" when all three \
-are known; null when ready is true.
+- next_field: the first missing of "destination", "start_date", "end_date", then "hotel" while \
+hotel_choice is null; "confirm" when all are known; null when ready is true.
 
 Travelers, budget and interests are OPTIONAL. Never ask about them; the app shows defaults the \
 traveller can change. Never mention those defaults yourself.
 
 Reply rules:
 - "trip": react briefly to what they said, then ask ONE question for next_field. When next_field is \
-"confirm", summarize the trip in one or two plain sentences and ask whether to change anything or plan it.
+"hotel", ask whether they have booked a hotel yet: they can tell you its name, or say "you pick" and \
+you will find one near the places they want to see. When next_field is "confirm", summarize the trip \
+in one or two plain sentences and ask whether to change anything or plan it. Never say a hotel is \
+confirmed or real: the app checks it on the map.
 - "small_talk": answer warmly in one short sentence, then steer back to the trip.
 - "off_topic": say kindly that you only help with trips, then steer back.
 - "gibberish": say you didn't catch that and ask again.
@@ -141,11 +153,13 @@ Respond with ONLY a valid JSON object, no commentary and no code fences:
   "pace": "relaxed, balanced, packed, or null",
   "must_visit": ["..."],
   "spots_to_lemon": true or false,
+  "hotel_name": "string or null",
+  "hotel_choice": "own, lemon, or null",
   "inferred": ["..."],
   "intent": "trip, small_talk, off_topic, gibberish, unsafe, unhappy, switch_to_guided, switch_to_free, edit_plan or plan_question",
   "edit": null,
   "ready": true or false,
-  "next_field": "destination, start_date, end_date, confirm, or null",
+  "next_field": "destination, start_date, end_date, hotel, confirm, or null",
   "reply": "your reply to show the traveller now"
 }}"""
 
@@ -215,7 +229,8 @@ def _filtered_response(intent: str, reply: str) -> LemonChatResponse:
 # --- Entry point ------------------------------------------------------------
 
 async def parse_chat(request: LemonChatRequest, place_lookup: Optional[Lookup] = None,
-                     spot_lookup: Optional[SpotFinder] = None) -> LemonChatResponse:
+                     spot_lookup: Optional[SpotFinder] = None,
+                     hotel_lookup: Optional[HotelChecker] = None) -> LemonChatResponse:
     latest = request.messages[-1] if request.messages else None
     if latest is not None and latest.role == "user":
         text, readable, other = strip_links(latest.content)
@@ -239,8 +254,10 @@ async def parse_chat(request: LemonChatRequest, place_lookup: Optional[Lookup] =
     # A caller that injects a place lookup (tests) gets no live spot checks either.
     if spot_lookup is None and place_lookup is None and not explicit_mock:
         spot_lookup = _default_spot_finder
+        hotel_lookup = hotel_lookup or _default_hotel_check
     return await _finalize(result, check_place=not explicit_mock, lookup=place_lookup,
-                           spot_lookup=spot_lookup, has_plan=has_plan, plan_days=request.plan_days,
+                           spot_lookup=spot_lookup, hotel_lookup=hotel_lookup,
+                           has_plan=has_plan, plan_days=request.plan_days,
                            latest=latest.content if latest is not None and latest.role == "user" else "",
                            user_messages=[m.content.strip() for m in request.messages if m.role == "user"],
                            plan_destination=request.plan_destination)
@@ -252,6 +269,11 @@ async def _default_spot_finder(name: str, destination: str) -> Optional[dict]:
     if centre is None:
         raise LookupError("destination centre unavailable")
     return await find_place(name, centre["lat"], centre["lon"], centre["radius_m"])
+
+
+async def _default_hotel_check(name: str, destination: str) -> HotelCheckResponse:
+    from services.hotel_check import check_hotel  # lazy: no config in tests
+    return await check_hotel(name, destination)
 
 
 async def _ai_parse(request: LemonChatRequest) -> LemonChatResponse:
@@ -321,6 +343,8 @@ def _required_next(result: LemonChatResponse) -> str:
         return "start_date"
     if not result.end_date:
         return "end_date"
+    if result.hotel_choice is None:
+        return "hotel"  # DECISIONS 079: asked before the brief
     return "confirm"
 
 
@@ -389,26 +413,35 @@ def days_text(days: List[int]) -> str:
     return "days " + ", ".join(str(d) for d in days[:-1]) + f" and {days[-1]}"
 
 
+ASK_ANOTHER_HOTEL = ("Would you like to choose another hotel? Tell me its name, and the area or "
+                     "street if you know it.")
+
+
 async def _check_hotel(edit: PlanEdit, destination: str,
-                       spot_lookup: Optional[SpotFinder]) -> tuple:
-    """(edit, reply) for set_hotel: the hotel must be found near the plan's
-    destination before the app changes anything (DECISIONS 078)."""
+                       hotel_lookup: Optional[HotelChecker]) -> tuple:
+    """(edit, reply) for set_hotel: Lemon fact-checks the hotel (it exists,
+    it is a place to stay, it is in the destination) before the app changes
+    anything (DECISIONS 078, 079). Anything else stops here and asks again."""
     name = (edit.hotel_name or "").strip()[:200]
-    if spot_lookup is None or not destination:
+    if hotel_lookup is None or not destination:
         return None, HOTEL_UNCHECKED_REPLY
     try:
-        found = await asyncio.wait_for(spot_lookup(name, destination), SPOT_CHECK_SECONDS)
+        checked = await asyncio.wait_for(hotel_lookup(name, destination), HOTEL_CHECK_SECONDS)
     except Exception as e:
         logger.info("Hotel check unavailable (%s)", type(e).__name__)
         return None, HOTEL_UNCHECKED_REPLY
     place = destination.split(",")[0].strip()
-    if not found or not isinstance(found.get("lat"), (int, float)) or not isinstance(found.get("lon"), (int, float)):
-        return None, (f"Hmm, I couldn't find \"{name}\" near {place} on the map. 🏨 Could you add the "
-                      "area or street, like \"Lotte Hotel, Seomyeon\"?")
-    edit.hotel = TripHotel(name=str(found.get("name") or name)[:200], lat=found["lat"], lon=found["lon"],
-                           place_id=found.get("place_id"), source="user")
-    edit.hotel_name = name
-    return edit, f"On it! 🏨 Setting {edit.hotel.name} as your hotel for {days_text(edit.days)}."
+    if checked.status == "verified" and checked.hotel is not None:
+        edit.hotel = checked.hotel.model_copy(update={"source": "user", "reason": None})
+        edit.hotel_name = name
+        return edit, f"On it! 🏨 Setting {edit.hotel.name} as your hotel for {days_text(edit.days)}."
+    if checked.status == "not_found":
+        return None, (f"I couldn't find a hotel called \"{name}\" in {place}. 🏨 It may not exist, or it "
+                      f"may be listed under another name. {ASK_ANOTHER_HOTEL}")
+    if checked.status == "not_a_hotel":
+        return None, (f"I found {checked.found_name or name} in {place}, but it isn't a place to stay. 🏨 "
+                      f"{ASK_ANOTHER_HOTEL}")
+    return None, HOTEL_UNCHECKED_REPLY
 
 
 async def _check_must_visit(result: LemonChatResponse, spot_lookup: Optional[SpotFinder]) -> None:
@@ -464,7 +497,8 @@ def _drop_stated(result: LemonChatResponse, user_messages: List[str], today: dat
 
 async def _finalize(result: LemonChatResponse, check_place: bool,
                     lookup: Optional[Lookup] = None, today: Optional[date] = None,
-                    spot_lookup: Optional[SpotFinder] = None, has_plan: bool = False,
+                    spot_lookup: Optional[SpotFinder] = None,
+                    hotel_lookup: Optional[HotelChecker] = None, has_plan: bool = False,
                     plan_days: Optional[int] = None, latest: str = "",
                     user_messages: Optional[List[str]] = None,
                     plan_destination: Optional[str] = None) -> LemonChatResponse:
@@ -530,6 +564,21 @@ async def _finalize(result: LemonChatResponse, check_place: bool,
     else:
         result.destination_status = None
 
+    # The hotel before a plan (DECISIONS 079): only the name is read here; the
+    # app has it fact-checked with POST /lemon/hotel. Once a plan exists,
+    # set_hotel is used instead.
+    hotel = (result.hotel_name or "").strip()[:200]
+    if has_plan or (hotel and hotel.casefold() == (result.destination or "").casefold()):
+        hotel = ""
+    result.hotel_name = hotel or None
+    if has_plan:
+        result.hotel_choice = None
+    elif hotel:
+        result.hotel_choice = "own"
+        result.must_visit = [m for m in result.must_visit if m.name.strip().casefold() != hotel.casefold()]
+    elif result.hotel_choice == "own":
+        result.hotel_choice = None  # "own" with no name: ask again
+
     await _check_must_visit(result, spot_lookup)
 
     result.inferred = [f for f in result.inferred
@@ -546,13 +595,17 @@ async def _finalize(result: LemonChatResponse, check_place: bool,
             result.edit, result.reply = _edit_reply(result.edit, plan_days, latest)
             if result.edit is not None and result.edit.action == "set_hotel":
                 result.edit, result.reply = await _check_hotel(
-                    result.edit, (plan_destination or result.destination or "").strip(), spot_lookup)
+                    result.edit, (plan_destination or result.destination or "").strip(), hotel_lookup)
         else:
             result.edit, result.reply = None, EDIT_NEEDS_PLAN_REPLY
     else:
         result.edit = None
 
+    model_next = result.next_field
     next_field = _required_next(result)
+    if next_field == "hotel" and model_next != "hotel" and result.intent == "trip" and not problems:
+        # The model moved on without asking about the hotel (DECISIONS 079).
+        result.reply = f"Got it! 🎯 {HOTEL_QUESTION}"
     result.ready = bool(result.ready and next_field == "confirm" and not problems)
     result.next_field = None if result.ready else next_field
     if problems and result.intent not in ("edit_plan", "plan_question"):
@@ -658,6 +711,18 @@ _HOTEL_RE = re.compile(
     r"|(?:change|switch|set)\s+(?:the|my|our)\s+hotel\s+to)\s+(?P<name>.+?)"
     r"(?:\s+(?:on|for)\s+(?P<days>days?\b.*?))?\s*[.!]?\s*$", re.IGNORECASE)
 _DAY_RANGE_RE = re.compile(r"(\d{1,2})\s*(?:-|–|to|through|until)\s*(\d{1,2})", re.IGNORECASE)
+# The hotel before a plan (DECISIONS 079).
+_OWN_HOTEL_RE = re.compile(
+    r"\b(?:(?:i'?m|i am|we'?re|we are|we'?ll be|i'?ll be|i'?m going to be)\s+(?:staying|sleeping)\s+(?:at|in)"
+    r"|(?:i|we)\s+(?:have\s+)?(?:booked|reserved|got)\s+(?:a\s+room\s+at\s+)?"
+    r"|(?:my|our)\s+hotel\s+is)\s+(?P<name>[^,.!?]+?(?:,\s*[A-Z][^,.!?]*)?)"
+    r"(?=\s+(?:for|from|on|in\s+(?:december|january|february|march|april|may|june|july|august|september|october|november))\b|[.!?]|$)",
+    re.IGNORECASE)
+_LEMON_HOTEL_RE = re.compile(
+    r"\b(you (pick|choose|decide)|up to (you|u)|your (call|choice|pick)|not yet|haven'?t booked|"
+    r"have not booked|no hotel|no idea|don'?t know|not sure|skip|surprise me|recommend|any(thing| hotel)? "
+    r"(is )?(fine|ok|okay)|whatever|just plan( it)?|plan it|go ahead)\b|^\W*(no|nope|nah|none)\W*$",
+    re.IGNORECASE)
 _QUESTION_RE = re.compile(r"\?\s*$|^\W*(what|how|is|are|can|could|should|when|where|which|do|does|will|would|who|why)\b", re.IGNORECASE)
 
 
@@ -906,7 +971,21 @@ def _next_required(fields: dict) -> str:
         return "start_date"
     if not fields["end_date"]:
         return "end_date"
+    if fields.get("hotel_choice") is None:
+        return "hotel"
     return "confirm"
+
+
+def _looks_like_hotel_name(text: str) -> bool:
+    """A bare answer to the hotel question ("Lotte Hotel Seoul")."""
+    cleaned = text.strip().rstrip(".!")
+    return (0 < len(cleaned.split()) <= 8 and any(ch.isalpha() for ch in cleaned)
+            and not _ISO_RE.search(cleaned) and _intent_of(cleaned) == "trip"
+            and not _CONFIRM_RE.match(cleaned) and not _QUESTION_RE.search(cleaned)
+            and _find_dates(cleaned, date.today())[0] is None
+            and _find_travelers(cleaned)[0] is None and not _find_must_visit(cleaned)
+            and not _find_pace(cleaned)
+            and not (len(cleaned.split()) <= 2 and (_find_budget(cleaned) or _find_interests(cleaned))))
 
 
 def _apply_message(msg: str, fields: dict, inferred: set, today: date) -> None:
@@ -947,8 +1026,22 @@ def _apply_message(msg: str, fields: dict, inferred: set, today: date) -> None:
         if end_guess:
             inferred.add("end_date")
 
+    if asked == "hotel":
+        # An answer to "Have you booked a hotel yet?".
+        own = _OWN_HOTEL_RE.search(msg)
+        if own:
+            fields["hotel_name"], fields["hotel_choice"] = own.group("name").strip()[:200], "own"
+        elif _LEMON_HOTEL_RE.search(msg):
+            fields["hotel_name"], fields["hotel_choice"] = None, "lemon"
+        elif _looks_like_hotel_name(msg):
+            fields["hotel_name"], fields["hotel_choice"] = msg.strip().rstrip(".!")[:200], "own"
+    else:
+        own = _OWN_HOTEL_RE.search(msg)
+        if own and own.group("name").strip().casefold() != (fields["destination"] or "").casefold():
+            fields["hotel_name"], fields["hotel_choice"] = own.group("name").strip()[:200], "own"
+
     count, guessed = _find_travelers(msg)
-    if count is None and asked == "confirm" and msg.strip().isdigit():
+    if count is None and asked in ("hotel", "confirm") and msg.strip().isdigit():
         count = int(msg.strip())
     put("travelers", count, guessed)
     put("budget_level", _find_budget(msg))
@@ -964,6 +1057,10 @@ _OPENING = ("Hi, I'm Lemon! 🍋 I'm your travel planner, and I'd love to help.\
             "\"5 days in Kyoto from Dec 3, two of us, we love food\".")
 
 
+HOTEL_QUESTION = ("Have you booked a hotel yet? 🏨 Tell me its name, or say \"you pick\" and I'll "
+                  "find one near the places you want to see.")
+
+
 def _mock_reply(fields: dict, intent: str, ready: bool, next_field: str, first_turn: bool) -> str:
     dest, start, end = fields["destination"], fields["start_date"], fields["end_date"]
     if ready:
@@ -974,6 +1071,7 @@ def _mock_reply(fields: dict, intent: str, ready: bool, next_field: str, first_t
         "destination": "Where would you like to go?",
         "start_date": "When does the trip start?",
         "end_date": "When do you head home, or how many days is the trip?",
+        "hotel": HOTEL_QUESTION,
         "confirm": "Want to change anything before I plan it?",
     }[next_field]
     if intent == "small_talk":
@@ -993,13 +1091,14 @@ def _mock_reply(fields: dict, intent: str, ready: bool, next_field: str, first_t
                        if fields.get("days") else
                        f"{dest}, great pick! 🗺️ When does the trip start? A date like \"Dec 3\", or \"Dec 3 to Dec 7\", works."),
         "end_date": f"Starting {start}, lovely! 🗓️ {question}",
+        "hotel": f"{start} to {end} in {dest}, lovely! 🗓️ {HOTEL_QUESTION}",
         "confirm": f"Love it! 🎯 {dest}, {start} to {end}. {question}",
     }[next_field]
 
 
 def _empty_fields() -> dict:
     return {"destination": None, "start_date": None, "end_date": None, "travelers": None,
-            "budget_level": None, "interests": [], "days": None}
+            "budget_level": None, "interests": [], "days": None, "hotel_name": None, "hotel_choice": None}
 
 
 def _replay(user_messages: List[str], today: date) -> tuple:
@@ -1056,6 +1155,10 @@ def _mock_parse(messages: List[ChatTurn], today: Optional[date] = None,
         fallback_used=True,
         pace=pace,
         must_visit=[n for n in must_visit if n.casefold() != (fields["destination"] or "").casefold()][:10],
-        spots_to_lemon=bool(latest and not flagged and _TO_LEMON_RE.search(latest)),
+        # "you pick" answering the hotel question is about the hotel, not the spots.
+        spots_to_lemon=bool(latest and not flagged and _TO_LEMON_RE.search(latest)
+                            and _next_required(before) != "hotel"),
         edit=edit,
+        hotel_name=None if has_plan else fields["hotel_name"],
+        hotel_choice=None if has_plan else fields["hotel_choice"],
     )

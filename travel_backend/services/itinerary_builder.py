@@ -344,12 +344,50 @@ async def gather_context(trip: TripRequest, demo: bool = False) -> PlanContext:
 - Travelers: {trip.travelers}
 - Budget level: {trip.budget_level}
 - Pace: {PACE_NOTES[pace]}
-- Interests: {', '.join(trip.interests) if trip.interests else 'no specific preference given'}
+- Interests: {', '.join(trip.interests) if trip.interests else 'no specific preference given'}{_hotel_line(trip)}
 
 {_weather_block(weather)}
 
 {_places_block(places)}"""
     return PlanContext(prompt=prompt, places=places, wet_days=wet, centre=centre)
+
+
+def _hotel_line(trip: TripRequest) -> str:
+    """The traveller's own hotel (DECISIONS 079): some days may start or end
+    near it, but places don't have to be close to it."""
+    hotel = trip.hotel
+    if hotel is None:
+        return ""
+    where = f"{hotel.address}; " if hotel.address else ""
+    return (f"\n- Staying at: {hotel.name} ({where}{hotel.lat:.4f}, {hotel.lon:.4f}). Where it fits, "
+            "start or end some days near the hotel; other places can be further away.")
+
+
+def _own_hotel(trip: TripRequest):
+    if trip.hotel is None:
+        return None
+    return trip.hotel.model_copy(update={"source": "user", "reason": None})
+
+
+def _must_visit_points(places: List[dict]) -> List[dict]:
+    """Must-visits with coordinates, for the hotel pick; day trips far outside
+    the destination are left out (DECISIONS 079)."""
+    return [{"name": p["name"], "lat": p["lat"], "lon": p["lon"]} for p in places
+            if p["source"] == "must_visit" and p["lat"] is not None and p["lon"] is not None
+            and not p.get("day_trip_km")]
+
+
+async def _hotels_for(trip: TripRequest, ctx: "PlanContext", days: List[ItineraryDay], budget: float):
+    """(hotel for every day, options). The traveller's own hotel goes on every
+    day, with nearby alternatives for Change hotel; otherwise Lemon picks
+    (DECISIONS 079)."""
+    own = _own_hotel(trip)
+    if own is not None:
+        others = await hotel_pick.suggest(days, budget=budget, rank=False, near=(own.lat, own.lon))
+        others = [h for h in others if h.name.casefold() != own.name.casefold()]
+        return own, [own] + others[:hotel_pick.MAX_OPTIONS - 1]
+    hotels = await hotel_pick.suggest(days, budget=budget, musts=_must_visit_points(ctx.places), trip=trip)
+    return (hotels[0] if hotels else None), hotels
 
 
 # --- Must-visit places ----------------------------------------------------------
@@ -594,7 +632,9 @@ async def build_itinerary(trip: TripRequest) -> ItineraryResponse:
         days=[day for part in parts for day in part.days])
     for day in result.days:
         day.warnings = []  # server-set only, never a model's
-        day.hotel = None
+        day.hotel = _own_hotel(trip)  # a demo plan still keeps the traveller's own hotel
+    if trip.hotel is not None:
+        result.hotel_options = [_own_hotel(trip)]
     if name != "mock":
         # Anywhere in the plan counts, even on another day than assigned.
         result.missing_must_visits = [
@@ -606,15 +646,15 @@ async def build_itinerary(trip: TripRequest) -> ItineraryResponse:
         await ground_days(result.days, ctx.places, ctx.centre, trip.destination)
         for day in result.days:
             day.warnings = reachability.day_warnings(day.activities)
-        # The hotel (DECISIONS 078) is picked alongside the fix, from the
-        # grounded places; a fixed day barely moves the plan's middle.
-        _, hotels = await asyncio.gather(
+        # The hotel (DECISIONS 078, 079) is picked alongside the fix, from the
+        # must-visits or the grounded places; a fixed day barely moves them.
+        _, (hotel, hotels) = await asyncio.gather(
             _auto_fix(trip, ctx, result, plan_end),
-            hotel_pick.suggest(result.days, budget=min(hotel_pick.BUDGET_SECONDS,
-                                                       max(HOTEL_MIN_SECONDS, plan_end - time.monotonic()))))
+            _hotels_for(trip, ctx, result.days, budget=min(
+                hotel_pick.BUDGET_SECONDS, max(HOTEL_MIN_SECONDS, plan_end - time.monotonic()))))
         result.hotel_options = hotels
         for day in result.days:
-            day.hotel = hotels[0] if hotels else None
+            day.hotel = hotel
     return result
 
 

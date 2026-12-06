@@ -4,7 +4,42 @@
 
 Reconstructed on 2026-10-08 from current source. The initial task authorized documentation only. Subsequent repairs were separately authorized; unchecked work remains a proposed backlog. KI identifiers refer to `KNOWN_ISSUES.md`. Sections are chronological; items completed by later batches were ticked on 2026-10-17 with a pointer to the batch that did them.
 
-## Open work snapshot — 2026-12-04 (hotel built as DECISIONS 078) — next up: the user looks at A, B, C and the hotel in the app, then decides D
+## Open work snapshot — 2026-12-06 (DECISIONS 080 built and committed) — next up: the user's look at the new chat and deeper hotel testing (2026-12-07)
+
+- [x] **Lemon.ai chat restyle (DECISIONS 080)** after a mockup round (the first was "too vibecoded"; the user picked bold bubble words and word-only buttons; mockup https://claude.ai/artifact/4oPb7zV8eZHU2R6zBhkKCh) and "go ahead": dimmed page on wide screens, flat lemon-sand and sky-blue bubbles, travel wallpaper, thin progress bar, word-only buttons. Frontend 279 of 279, backend 319 of 319, analyze clean, web build passes. Not seen in the running app.
+- [x] **Committed at the user's request** ("commit everything urself"): DECISIONS 079 and 080 with the docs, on branch `lemon-hotel-first-and-chat-restyle` (074–078 were already in `d4346d8`).
+- [ ] **The user's look in the running app:** hot-restart; open the chat on a wide screen (dim, tap to minimise), go through both modes, check bubbles, wallpaper, progress bar and every button.
+- [ ] **Deeper hotel testing (the user, 2026-12-07):** the checks in the snapshot below.
+- [ ] Then D (map), KI-41 meals, phase 3 leftovers, phase 4.
+
+## Earlier — Open work snapshot — 2026-12-06 (DECISIONS 079 built, first look done) — next up: a Lemon.ai UI/UX change; the user's deeper hotel testing 2026-12-07
+
+- [x] **The user's first look in the running app (2026-12-06):** "so far it looks good". Deeper testing planned for 2026-12-07 (the checks listed below still stand; nothing was reported broken).
+- [x] **Guided order changed at the user's request:** the hotel step moved from after Pace to right after Budget (Destination → Dates → Travelers → Budget → Hotel → Interests → Pace → Must-visit → Brief); the brief's Hotel row follows Budget. Frontend 266 of 266, analyze clean.
+- [x] **Next (the user, 2026-12-06): change Lemon.ai's UI/UX.** Done as DECISIONS 080 (snapshot above).
+
+## Earlier — Open work snapshot — 2026-12-06 (DECISIONS 079 built) — next up: the user tries the hotel question in the app, then we move on
+
+- [x] **The user's app check (reported 2026-12-06):** "lemon randomly chose a hotel for the user". Reminded that 078 was their choice; they asked for the hotel to be asked first, fact-checked, and picked with reasoning.
+- [x] **DECISIONS 079 built** after the user's choices and "go ahead":
+  - Lemon asks about the hotel before the brief (guided: right after Budget, moved there at the user's request on 2026-12-06);
+  - `POST /lemon/hotel` fact check (exists, is a place to stay, in the destination; cached), and a failed check stops the flow until the traveller chooses again or lets Lemon pick;
+  - the checked hotel goes on every day and into the prompt;
+  - otherwise Lemon's AI pick near the must-visits, with a reason;
+  - the Hotels tab shows the trip's hotel.
+
+  Backend 319 of 319 offline, frontend 266 of 266, analyze clean, web build passes. Not seen in the running app; no live check or pick.
+- [ ] **The user's look in the running app.** Restart the backend, hot-restart the app and plan a **new** trip, once in free text and once in guided. Check:
+  - the hotel question, a real hotel, a made-up one, a café's name, and "Let Lemon pick";
+  - the brief's Hotel row;
+  - Lemon's reason on the itinerary;
+  - the Hotels tab card.
+
+  Also still unchecked from 2026-12-04: A, B and C (travel rows, warnings, moves).
+- [ ] Then, per the user, "we'll move on to something else": D (map: an OpenStreetMap package, a new dependency needing approval, or an "Open in maps" link), KI-41 meals, phase 3 leftovers, phase 4.
+- [ ] Commit only when the user asks (last commit `d4346d8`; 079 uncommitted).
+
+## Superseded — open work snapshot — 2026-12-04 (hotel built as DECISIONS 078) — next up: the user looks at A, B, C and the hotel in the app, then decides D
 
 - [x] **Hotel at the start and end of every day (DECISIONS 078)**, after the user's choices and "go ahead". Lemon suggests the hotel nearest the plan's places; Change hotel for the whole trip; some days or another hotel through the chat (`set_hotel`); Undo; travel rows out and back. Backend 297 of 297 offline, frontend 249 of 249, analyze clean, web build passes. Not seen in the running app. A few live Geoapify Places requests were probably sent by one test run before the search was stubbed (TESTING).
 - [x] Reported to the user, including the accidental live Places requests (2026-12-05). Docs and HANDOVER.md brought up to date for a fresh session.

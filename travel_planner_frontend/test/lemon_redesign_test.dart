@@ -19,6 +19,17 @@ import 'package:travel_planner_frontend/screens/views/itinerary_view.dart';
 import 'package:travel_planner_frontend/main.dart';
 
 class FakeLemonApi extends LemonApiService {
+  // Lemon's hotel check (DECISIONS 079), offline.
+  final List<(String, String)> hotelChecks = [];
+  HotelCheck Function(String name)? hotelAnswer;
+  @override
+  Future<HotelCheck> checkHotel(String name, String destination) async {
+    hotelChecks.add((name, destination));
+    return hotelAnswer?.call(name) ??
+        const HotelCheck(
+            status: 'unavailable',
+            reply: LemonApiService.hotelUnavailableReply);
+  }
   // Travel legs (DECISIONS 074 A), offline.
   @override
   Future<DayLegs> getLegs(ItineraryDay day) async => const DayLegs();
@@ -85,6 +96,7 @@ Future<void> fill(LemonChatController c) async {
   c.setDates(start, start.add(const Duration(days: 4)));
   c.setTravelers(2);
   c.setBudget('medium');
+  c.leaveHotelToLemon(); // DECISIONS 079
   c.setInterests(['Food', 'Gentle walks']);
   c.setPace('relaxed');
   c.confirmSpots();
@@ -357,7 +369,7 @@ void main() {
                 child: LemonChatPanel(controller: c, onClose: () {}))));
     await tester.pumpWidget(panel());
     await tester.enterText(find.byType(TextField), 'Kyoto');
-    await tester.tap(find.byTooltip('Send message'));
+    await tester.tap(find.text('Send'));
     await tester.pump();
     await tester.enterText(find.byType(TextField), 'Keep this draft');
     await tester.testTextInput.receiveAction(TextInputAction.done);

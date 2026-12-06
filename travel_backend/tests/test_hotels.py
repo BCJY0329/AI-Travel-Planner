@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 # test_reachability sets up the same isolation (no SDKs, no config, no network).
 import test_reachability as R
-from models.chat import LemonChatRequest, LemonChatResponse, PlanEdit
+from models.chat import HotelCheckResponse, LemonChatRequest, LemonChatResponse, PlanEdit
 from models.itinerary import ItineraryDay, PlanEditRequest, TripHotel
 from services import chat_parser, hotel_pick, itinerary_builder as builder, travel_legs
 
@@ -146,16 +146,22 @@ def chat(text, plan_days=4, destination='Busan, South Korea'):
 
 
 class SetHotelChatTests(unittest.IsolatedAsyncioTestCase):
+    # Lemon's fact check (DECISIONS 079) stands in for the map.
     async def finder(self, name, destination):
         self.asked = (name, destination)
         if 'nowhere' in name.lower():
-            return None
+            return HotelCheckResponse(status='not_found')
+        if 'cafe' in name.lower():
+            return HotelCheckResponse(status='not_a_hotel', found_name='Lotte Cafe')
         if 'broken' in name.lower():
             raise RuntimeError('offline')
-        return {'name': 'Lotte Hotel Busan', 'place_id': 'lotte', 'lat': 35.157, 'lon': 129.056}
+        if 'down' in name.lower():
+            return HotelCheckResponse(status='unavailable')
+        return HotelCheckResponse(status='verified', hotel=TripHotel(
+            name='Lotte Hotel Busan', place_id='lotte', lat=35.157, lon=129.056, source='user'))
 
     async def send(self, text, **extra):
-        return await chat_parser.parse_chat(chat(text, **extra), spot_lookup=self.finder)
+        return await chat_parser.parse_chat(chat(text, **extra), hotel_lookup=self.finder)
 
     async def test_staying_at_on_some_days(self):
         result = await self.send("We're staying at the Lotte Hotel Busan on days 3 and 4")
@@ -177,14 +183,19 @@ class SetHotelChatTests(unittest.IsolatedAsyncioTestCase):
     async def test_not_found_asks_for_details(self):
         result = await self.send("we're staying at Nowhere Inn")
         self.assertIsNone(result.edit)
-        self.assertIn('couldn\'t find "Nowhere Inn" near Busan', result.reply)
+        self.assertIn('couldn\'t find a hotel called "Nowhere Inn" in Busan', result.reply)
+        self.assertIn('choose another hotel', result.reply)
+        result = await self.send("we're staying at Lotte Cafe")
+        self.assertIsNone(result.edit)
+        self.assertIn("found Lotte Cafe in Busan, but it isn't a place to stay", result.reply)
 
     async def test_unchecked_changes_nothing(self):
-        result = await self.send("we're staying at Broken Hotel")
-        self.assertIsNone(result.edit)
-        self.assertEqual(result.reply, chat_parser.HOTEL_UNCHECKED_REPLY)
+        for name in ('Broken Hotel', 'Down Hotel'):
+            result = await self.send(f"we're staying at {name}")
+            self.assertIsNone(result.edit)
+            self.assertEqual(result.reply, chat_parser.HOTEL_UNCHECKED_REPLY)
         no_place = await chat_parser.parse_chat(chat("we're staying at Lotte Hotel", destination=None),
-                                                spot_lookup=self.finder)
+                                                hotel_lookup=self.finder)
         self.assertIsNone(no_place.edit)
 
     async def test_days_past_the_plan_are_asked_about(self):

@@ -11,7 +11,6 @@ import 'package:travel_planner_frontend/screens/views/flights_view.dart';
 import 'package:travel_planner_frontend/screens/views/hotels_view.dart';
 import 'package:travel_planner_frontend/screens/views/itinerary_view.dart';
 import 'package:travel_planner_frontend/widgets/chat_bubble.dart';
-import 'package:travel_planner_frontend/widgets/lemon_brand.dart';
 import 'package:travel_planner_frontend/widgets/lemon_bubble.dart';
 import 'package:travel_planner_frontend/widgets/lemon_chat_panel.dart';
 import 'package:travel_planner_frontend/widgets/page_parts.dart';
@@ -262,7 +261,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Chat bubbles: Lemon plain white, traveller sky to lilac',
+  testWidgets('Chat bubbles: flat lemon-sand and sky blue, semi-bold (080)',
       (tester) async {
     BoxDecoration bubbleOf(String text) => tester
         .widgetList<Container>(find.ancestor(
@@ -280,18 +279,20 @@ void main() {
         ChatBubbleWidget(
             message: message, onQuickReply: (_) {}, onPickDate: (_) {}),
     ]))));
-    // DECISIONS 055: emoji sit on plain white with a warm hairline edge and
-    // no yellow outline or stripe.
+    // DECISIONS 080 (replacing 055 and 048): flat solid colours, no fades,
+    // no borders, a slight shadow, and semi-bold words on both sides.
     final lemon = bubbleOf('Sunny days ahead ☀️🍋');
-    expect(lemon.color, AppTheme.surface);
-    expect(lemon.gradient, isNull);
-    final edge = lemon.border as Border;
-    expect(edge.top.color, AppTheme.lemonBubbleEdge);
-    expect(edge.left.color, AppTheme.lemonBubbleEdge);
+    expect((lemon.color, lemon.gradient, lemon.border),
+        (AppTheme.lemonBubble, null, null));
     final text = tester.widget<Text>(find.text('Sunny days ahead ☀️🍋'));
-    expect(text.style!.color, AppTheme.chatText);
-    expect(bubbleOf('Kyoto').gradient, AppTheme.travellerBubble);
-    expect(AppTheme.travellerBubble.colors, [AppTheme.cta, AppTheme.lilac]);
+    expect((text.style!.color, text.style!.fontWeight),
+        (AppTheme.lemonBubbleInk, FontWeight.w600));
+    final mine = bubbleOf('Kyoto');
+    expect((mine.color, mine.gradient),
+        (AppTheme.travellerBubbleFill, null));
+    final kyoto = tester.widget<Text>(find.text('Kyoto'));
+    expect((kyoto.style!.color, kyoto.style!.fontWeight),
+        (AppTheme.travellerBubbleInk, FontWeight.w600));
     expect(tester.takeException(), isNull);
   });
 
@@ -395,7 +396,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Chat header shows the lemon badge and step states',
+  testWidgets('Chat header: Lemon.ai, word buttons, thin progress (080)',
       (tester) async {
     final c = LemonChatController(mode: ChatMode.guided, api: FakeLemonApi())
       ..nextField = 'budget_level';
@@ -406,11 +407,15 @@ void main() {
             body: SizedBox(
                 width: 420,
                 child: LemonChatPanel(controller: c, onClose: () {})))));
-    expect(find.byType(LemonMark), findsOneWidget);
-    expect(find.text('Your personal travel companion'), findsOneWidget);
-    expect(find.bySemanticsLabel('Who: done'), findsOneWidget);
-    expect(find.bySemanticsLabel('Budget: current step'), findsOneWidget);
-    expect(find.bySemanticsLabel('Loves: to do'), findsOneWidget);
+    expect(find.text('Lemon.ai'), findsOneWidget);
+    expect(find.text('Travel planner'), findsOneWidget);
+    expect(find.text('Settings'), findsOneWidget);
+    expect(find.text('Minimise'), findsOneWidget);
+    // Guided steps: Where, When, Who, Budget, Hotel, Loves, Pace, Spots, Brief.
+    expect(find.text('Step 4 of 9 · Budget'), findsOneWidget);
+    expect(find.bySemanticsLabel('Step 4 of 9: Budget'), findsOneWidget);
+    // Words only in the header: no icon buttons.
+    expect(find.byType(IconButton), findsNothing);
     semantics.dispose();
   });
 

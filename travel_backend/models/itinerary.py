@@ -21,6 +21,21 @@ class MustVisit(BaseModel):
     matched_name: Optional[str] = Field(None, max_length=200)
 
 
+class TripHotel(BaseModel):
+    """Where the traveller sleeps (DECISIONS 078): each day starts and ends
+    there. Geoapify gives a name and location only, so there are never prices,
+    stars or ratings. source: 'suggested' (Lemon picked it) or 'user' (the
+    traveller named it and Lemon checked it on the map, DECISIONS 079)."""
+    name: str = Field(..., min_length=1, max_length=200)
+    address: Optional[str] = Field(None, max_length=300)
+    lat: float = Field(..., ge=-90, le=90)
+    lon: float = Field(..., ge=-180, le=180)
+    place_id: Optional[str] = Field(None, max_length=300)
+    source: Literal['suggested', 'user'] = 'suggested'
+    # Why Lemon picked it, in one short sentence (DECISIONS 079). Server-set.
+    reason: Optional[str] = Field(None, max_length=300)
+
+
 class TripRequest(BaseModel):
     """The structured WHAT/WHEN/WHERE/HOW form data — no free chat needed for this step."""
     destination: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)] = Field(..., description="City name, e.g. 'Kyoto'")
@@ -32,6 +47,9 @@ class TripRequest(BaseModel):
     pace: Pace = Field('balanced', description="'relaxed' (2-3 activities a day), 'balanced' (3-5) or 'packed' (5-7)")
     must_visit: List[MustVisit] = Field(default_factory=list, max_length=MAX_MUST_VISIT,
                                         description="Places the plan must include; the validator checks each one is in it")
+    # The traveller's own hotel, already checked by POST /lemon/hotel
+    # (DECISIONS 079). None: Lemon picks one after planning.
+    hotel: Optional[TripHotel] = None
     provider: str = Field("mock", description="'auto', 'groq', 'gemini', 'openrouter', or 'mock' for testing")
 
     @field_validator('start_date', 'end_date')
@@ -100,19 +118,6 @@ class ReachWarning(BaseModel):
     mode: Optional[Literal['walk', 'drive', 'transit']] = None
     estimate: bool = False
     clash: Optional[Literal['same', 'order', 'unreadable']] = None
-
-
-class TripHotel(BaseModel):
-    """Where the traveller sleeps (DECISIONS 078): each day starts and ends
-    there. Geoapify gives a name and location only, so there are never prices,
-    stars or ratings. source: 'suggested' (Lemon picked it near the plan's
-    stops) or 'user' (the traveller named it in the chat)."""
-    name: str = Field(..., min_length=1, max_length=200)
-    address: Optional[str] = Field(None, max_length=300)
-    lat: float = Field(..., ge=-90, le=90)
-    lon: float = Field(..., ge=-180, le=180)
-    place_id: Optional[str] = Field(None, max_length=300)
-    source: Literal['suggested', 'user'] = 'suggested'
 
 
 class ItineraryDay(BaseModel):

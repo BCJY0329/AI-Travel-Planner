@@ -3,14 +3,14 @@ import logging
 from typing import List
 from fastapi import APIRouter, HTTPException, Query
 from models.itinerary import TripRequest, ItineraryResponse, PlanEditRequest, PlanEditResponse
-from models.chat import LemonChatRequest, LemonChatResponse
+from models.chat import HotelCheckRequest, HotelCheckResponse, LemonChatRequest, LemonChatResponse
 from services.itinerary_builder import EditFailed, build_itinerary, edit_day
 from services.chat_parser import parse_chat
 from services import popular_spots as spots_service
 from models.media import MediaRequest, MediaResponse
 from services import media_finder
 from models.legs import LegsRequest, LegsResponse
-from services import reachability, travel_legs
+from services import hotel_check, reachability, travel_legs
 
 logger = logging.getLogger("lemon_ai")
 
@@ -26,6 +26,8 @@ _EDIT_FAILED = "Lemon couldn't change that day right now. Your plan is unchanged
 SPOTS_WAIT_SECONDS = 60.0
 # Places from photos and links (DECISIONS 073); the app waits 50 s.
 MEDIA_WAIT_SECONDS = 45.0
+# Lemon's hotel fact check (DECISIONS 079); the app waits 20 s.
+HOTEL_WAIT_SECONDS = 15.0
 
 
 @router.post("/plan", response_model=ItineraryResponse)
@@ -128,6 +130,27 @@ async def travel_between_stops(payload: LegsRequest):
                             warnings=reachability.day_warnings(payload.activities))
     except Exception:
         return LegsResponse()
+
+
+@router.post("/hotel", response_model=HotelCheckResponse)
+async def check_hotel(payload: HotelCheckRequest):
+    """
+    Lemon's fact check for a hotel the traveller named before planning
+    (DECISIONS 079): {status, hotel, found_name, reply}. It must exist, be a
+    place to stay and be in the destination. status: 'verified' (`hotel` set,
+    source 'user'), 'not_found', 'not_a_hotel' or 'unavailable'. Results are
+    cached for a day. Never errors: anything that goes wrong is 'unavailable',
+    and an unchecked hotel is never accepted.
+    """
+    try:
+        return await asyncio.wait_for(hotel_check.check_hotel(payload.name, payload.destination),
+                                      HOTEL_WAIT_SECONDS)
+    except asyncio.TimeoutError:
+        logger.warning("Hotel check took over %.0fs", HOTEL_WAIT_SECONDS)
+    except Exception as e:
+        logger.warning("Hotel check failed (%s)", type(e).__name__)
+    return HotelCheckResponse(status="unavailable",
+                              reply=hotel_check.reply_for("unavailable", payload.name, payload.destination))
 
 
 @router.post("/chat", response_model=LemonChatResponse)

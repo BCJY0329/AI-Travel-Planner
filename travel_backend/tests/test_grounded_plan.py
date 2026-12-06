@@ -401,7 +401,10 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r.pace, 'relaxed')
         self.assertEqual([m.name for m in r.must_visit], ['Louvre', 'Eiffel Tower'])
         self.assertFalse(r.spots_to_lemon)
-        self.assertTrue(_mock_parse(turns('Paris Dec 3-5', 'up to you Lemon'), today=TODAY).spots_to_lemon)
+        self.assertTrue(_mock_parse(turns('Paris Dec 3-5', 'not yet', 'up to you Lemon'), today=TODAY).spots_to_lemon)
+        # Answering the hotel question, "up to you" is about the hotel (DECISIONS 079).
+        hotel = _mock_parse(turns('Paris Dec 3-5', 'up to you Lemon'), today=TODAY)
+        self.assertEqual((hotel.spots_to_lemon, hotel.hotel_choice), (False, 'lemon'))
         self.assertEqual(_mock_parse(turns('Paris Dec 3-5', 'pack it in please'), today=TODAY).pace, 'packed')
 
     def test_offline_parser_reads_edit_commands_only_with_a_plan(self):

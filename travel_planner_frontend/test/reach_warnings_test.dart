@@ -251,6 +251,7 @@ void main() {
           destination: 'Kyoto',
           startDate: startIso,
           endDate: endIso,
+          hotelChoice: 'lemon',
           destinationStatus: 'verified',
           nextField: 'confirm'));
     final c = free(api);

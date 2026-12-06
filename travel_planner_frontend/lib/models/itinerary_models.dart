@@ -158,6 +158,10 @@ class TripRequest {
   final String pace;
   final List<MustVisitPlace> mustVisit;
 
+  /// The traveller's own hotel, fact-checked by Lemon (DECISIONS 079); null
+  /// leaves the hotel to Lemon.
+  final TripHotel? hotel;
+
   TripRequest({
     required this.destination,
     required this.startDate,
@@ -168,6 +172,7 @@ class TripRequest {
     required this.provider,
     this.pace = 'balanced',
     this.mustVisit = const [],
+    this.hotel,
   });
 
   Map<String, dynamic> toJson() => {
@@ -179,6 +184,7 @@ class TripRequest {
         'interests': interests,
         'pace': pace,
         'must_visit': [for (final place in mustVisit) place.toJson()],
+        if (hotel != null) 'hotel': hotel!.toJson(),
         'provider': provider,
       };
 }
@@ -342,13 +348,17 @@ class TripHotel {
   final String? placeId;
   final String source;
 
+  /// Why Lemon picked it, one short sentence (DECISIONS 079); server-set.
+  final String? reason;
+
   const TripHotel(
       {required this.name,
       this.address,
       required this.lat,
       required this.lon,
       this.placeId,
-      this.source = 'suggested'});
+      this.source = 'suggested',
+      this.reason});
 
   bool get isUsers => source == 'user';
 
@@ -364,7 +374,10 @@ class TripHotel {
         lat: lat,
         lon: lon,
         placeId: json['place_id'] as String?,
-        source: json['source'] == 'user' ? 'user' : 'suggested');
+        source: json['source'] == 'user' ? 'user' : 'suggested',
+        reason: (json['reason'] as String?)?.trim().isNotEmpty == true
+            ? (json['reason'] as String).trim()
+            : null);
   }
 
   static List<TripHotel> listFrom(Object? json) => [
@@ -379,6 +392,7 @@ class TripHotel {
         'lon': lon,
         'place_id': placeId,
         'source': source,
+        'reason': reason,
       };
 
   bool sameAs(TripHotel? other) =>
@@ -387,6 +401,14 @@ class TripHotel {
       other.lat == lat &&
       other.lon == lon &&
       other.source == source;
+}
+
+/// One hotel the traveller stays at, and on which days (empty: the whole
+/// trip), for the Hotels tab (DECISIONS 079).
+class HotelStay {
+  final TripHotel hotel;
+  final List<int> days;
+  const HotelStay(this.hotel, this.days);
 }
 
 class ItineraryDay {

@@ -9,12 +9,24 @@ class ChatBubbleWidget extends StatelessWidget {
   final ValueChanged<String> onQuickReply;
   final ValueChanged<DateTime?> onPickDate;
 
+  /// Lemon's avatar shows only beside the last of her messages in a row; the
+  /// others keep its space (DECISIONS 080).
+  final bool showAvatar;
+
+  /// A message right after another from the same sender sits closer to it.
+  final bool grouped;
+
   const ChatBubbleWidget({
     super.key,
     required this.message,
     required this.onQuickReply,
     required this.onPickDate,
+    this.showAvatar = true,
+    this.grouped = false,
   });
+
+  /// Lemon's avatar plus the gap after it: where her cards line up.
+  static const double avatarSpace = 36;
 
   @override
   Widget build(BuildContext context) {
@@ -29,15 +41,14 @@ class ChatBubbleWidget extends StatelessWidget {
           true,
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            decoration: BoxDecoration(
-              color: AppTheme.lavenderTint,
-              borderRadius: const BorderRadius.only(
-                topLeft: Radius.circular(4),
+            decoration: const BoxDecoration(
+              color: AppTheme.lemonBubble,
+              borderRadius: BorderRadius.only(
+                topLeft: Radius.circular(16),
                 topRight: Radius.circular(16),
-                bottomLeft: Radius.circular(16),
+                bottomLeft: Radius.circular(4),
                 bottomRight: Radius.circular(16),
               ),
-              border: Border.all(color: AppTheme.border),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -75,7 +86,7 @@ class ChatBubbleWidget extends StatelessWidget {
               if ((message.text ?? '').isNotEmpty)
                 _row(true, _textBubble(message.text!, true)),
               Padding(
-                padding: const EdgeInsets.only(left: 38, top: 6),
+                padding: const EdgeInsets.only(left: avatarSpace, top: 6),
                 child: Wrap(
                   spacing: 8,
                   runSpacing: 6,
@@ -116,11 +127,9 @@ class ChatBubbleWidget extends StatelessWidget {
             children: [
               _row(true, _textBubble(message.text ?? '', true)),
               Padding(
-                padding: const EdgeInsets.only(left: 38, top: 6),
-                child: ElevatedButton.icon(
+                padding: const EdgeInsets.only(left: avatarSpace, top: 6),
+                child: ElevatedButton(
                   onPressed: () => onPickDate(message.minDate),
-                  icon: const Icon(Icons.calendar_today_rounded, size: 15),
-                  label: const Text('Pick a Date'),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppTheme.cta,
                     foregroundColor: AppTheme.ctaInk,
@@ -130,6 +139,7 @@ class ChatBubbleWidget extends StatelessWidget {
                       borderRadius: BorderRadius.circular(12),
                     ),
                   ),
+                  child: const Text('Pick a date'),
                 ),
               ),
             ],
@@ -149,17 +159,18 @@ class ChatBubbleWidget extends StatelessWidget {
 
   Widget _row(bool isBot, Widget bubble) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
+      padding: EdgeInsets.only(top: grouped ? 3 : 8, bottom: 1),
       child: Row(
         mainAxisAlignment:
             isBot ? MainAxisAlignment.start : MainAxisAlignment.end,
-        // Lemon's avatar sits at the top so her bubble's sharp corner is
-        // beside her head.
-        crossAxisAlignment:
-            isBot ? CrossAxisAlignment.start : CrossAxisAlignment.end,
+        // Lemon's avatar sits at the bottom, beside her bubble's sharp
+        // corner, as in everyday chat apps (DECISIONS 080).
+        crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           if (isBot) ...[
-            const LemonAvatarImage(radius: 18),
+            showAvatar
+                ? const LemonAvatarImage(radius: 14)
+                : const SizedBox(width: 28),
             const SizedBox(width: 8),
           ],
           Flexible(child: bubble),
@@ -170,29 +181,28 @@ class ChatBubbleWidget extends StatelessWidget {
 
   Widget _textBubble(String text, bool isBot, {bool italic = false}) {
     final radius = BorderRadius.only(
-      topLeft: Radius.circular(isBot ? 4 : 18),
-      topRight: const Radius.circular(18),
-      bottomLeft: const Radius.circular(18),
-      bottomRight: Radius.circular(isBot ? 18 : 4),
+      topLeft: const Radius.circular(16),
+      topRight: const Radius.circular(16),
+      bottomLeft: Radius.circular(isBot ? 4 : 16),
+      bottomRight: Radius.circular(isBot ? 16 : 4),
     );
-    // Lemon's bubble is plain white with a warm hairline edge, so emoji keep
-    // their own colours and her yellow stays on her avatar (DECISIONS 055);
-    // the traveller's fades sky blue into lilac (DECISIONS 048).
+    // Flat solid bubbles with a slight shadow (DECISIONS 080): Lemon's
+    // lemon-sand, the traveller's sky blue; no fades.
+    final shadow = isBot ? AppTheme.bubbleShadow : AppTheme.primaryDark;
     return Container(
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+      padding: const EdgeInsets.fromLTRB(13, 9, 13, 9),
       decoration: BoxDecoration(
-        color: isBot ? AppTheme.surface : null,
-        gradient: isBot ? null : AppTheme.travellerBubble,
+        color: isBot ? AppTheme.lemonBubble : AppTheme.travellerBubbleFill,
         borderRadius: radius,
-        border: isBot ? Border.all(color: AppTheme.lemonBubbleEdge) : null,
         boxShadow: [
           BoxShadow(
-            color: isBot
-                ? AppTheme.bubbleShadow.withValues(alpha: 0.08)
-                : AppTheme.primary.withValues(alpha: 0.12),
-            blurRadius: 10,
-            offset: const Offset(0, 3),
-          ),
+              color: shadow.withValues(alpha: 0.10),
+              blurRadius: 1,
+              offset: const Offset(0, 1)),
+          BoxShadow(
+              color: shadow.withValues(alpha: 0.08),
+              blurRadius: 6,
+              offset: const Offset(0, 2)),
         ],
       ),
       child: _bubbleText(text, isBot, italic),
@@ -203,14 +213,13 @@ class ChatBubbleWidget extends StatelessWidget {
     return Text(
       text,
       style: TextStyle(
-        color: isBot ? AppTheme.chatText : AppTheme.ctaInk,
+        color: isBot ? AppTheme.lemonBubbleInk : AppTheme.travellerBubbleInk,
         fontFamily: AppTheme.chatFont,
         fontSize: 14.5,
-        height: 1.5,
+        height: 1.45,
         letterSpacing: 0.1,
-        // Regular body copy reads lighter; the traveller's short replies
-        // keep a little weight on the coloured fade.
-        fontWeight: isBot ? FontWeight.w400 : FontWeight.w600,
+        // Semi-bold on both sides (the user's pick, DECISIONS 080).
+        fontWeight: FontWeight.w600,
         fontStyle: italic ? FontStyle.italic : FontStyle.normal,
       ),
     );

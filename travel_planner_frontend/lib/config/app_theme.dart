@@ -124,6 +124,24 @@ class AppTheme {
   static const stepTodo = Color(0xFFDDE1E6);
   static const stepCurrent = Color(0xFFE2CBA2);
 
+  // The chat restyle (DECISIONS 080): flat solid bubbles with a slight
+  // shadow, no fades. Lemon's are lemon mixed with sand (lemonBubbleInk
+  // about 10:1), the traveller's sky blue (travellerBubbleInk about 8:1).
+  // The message area keeps its cream, with travel line drawings in sand.
+  static const Color lemonBubble = Color(0xFFF6E7B2);
+  static const Color lemonBubbleInk = Color(0xFF3D3524);
+  static const Color travellerBubbleFill = Color(0xFFBAD5F3);
+  static const Color travellerBubbleInk = Color(0xFF1F3556);
+  static const Color chatWallpaper = Color(0xFFFFFCF5);
+  static const Color chatDoodle = Color(0xFFD9C7A3);
+  static const Color chatDivider = Color(0xFFEFEAE0);
+  // Thin progress bar: done, current, to do; and the small grey buttons.
+  static const Color progressDone = Color(0xFF6E9BCB);
+  static const Color progressTodo = Color(0xFFE4E7EB);
+  static const Color quietButton = Color(0xFFF1F4F8);
+  // The page behind the open chat on wide screens.
+  static const Color chatScrim = Color(0xFF1E2B3C);
+
   // Warm sand "Plan with Lemon" buttons (DECISIONS 044): sandInk is 7.4:1.
   static const planButton = Color(0xFFE8D3AC);
   static const planButtonBorder = Color(0xFFD9BF92);

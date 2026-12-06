@@ -85,6 +85,23 @@ class PlanEdit(BaseModel):
         return self
 
 
+class HotelCheckRequest(BaseModel):
+    """A hotel the traveller named, to check before planning (DECISIONS 079)."""
+    name: str = Field(..., min_length=1, max_length=200)
+    destination: str = Field(..., min_length=1, max_length=120)
+
+
+class HotelCheckResponse(BaseModel):
+    """status: 'verified' (a real place to stay in the destination; `hotel`
+    set), 'not_found' (no place by that name there), 'not_a_hotel' (the name
+    is a place, but not one to stay at; `found_name` says which) or
+    'unavailable' (the map couldn't be checked). `reply` is Lemon's message."""
+    status: Literal['verified', 'not_found', 'not_a_hotel', 'unavailable']
+    hotel: Optional[TripHotel] = None
+    found_name: Optional[str] = None
+    reply: str = ''
+
+
 class LemonChatResponse(BaseModel):
     reply: str
     destination: Optional[str] = None
@@ -131,6 +148,24 @@ class LemonChatResponse(BaseModel):
     spots_to_lemon: bool = Field(
         False, description="True when the latest message leaves the choice of spots to Lemon ('surprise me').")
     edit: Optional[PlanEdit] = Field(None, description="When intent is 'edit_plan': the change to make.")
+    # Before a plan exists (DECISIONS 079): the hotel the traveller named, as
+    # they wrote it (the app checks it with POST /lemon/hotel), or 'lemon'
+    # when they leave the hotel to Lemon. After a plan, set_hotel is used.
+    hotel_name: Optional[str] = Field(None, description="The hotel the traveller named for the trip, unchecked.")
+    hotel_choice: Optional[Literal['own', 'lemon']] = Field(
+        None, description="'own' when they named a hotel, 'lemon' when they leave it to Lemon.")
+
+    @field_validator('hotel_name', mode='before')
+    @classmethod
+    def short_hotel_name(cls, value):
+        value = str(value or '').strip()[:200]
+        return value or None
+
+    @field_validator('hotel_choice', mode='before')
+    @classmethod
+    def known_hotel_choice(cls, value):
+        value = str(value or '').strip().lower()
+        return value if value in ('own', 'lemon') else None
 
     @field_validator('intent', mode='before')
     @classmethod

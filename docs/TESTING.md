@@ -1,6 +1,38 @@
 # Testing and verification
 
-## Current status — 2026-12-04 (DECISIONS 078 built: a hotel at the start and end of every day)
+## Current status — 2026-12-06 (DECISIONS 080 built: Lemon.ai chat restyle)
+
+- Frontend: `flutter analyze --no-pub` clean; **279 passed, 0 failed**; `flutter build web --no-pub` passes. New `test/chat_restyle_test.dart` (13):
+  - **Dim:** at 1440 px the page is dimmed at 35 % in `chatScrim`, a tap on it minimises the chat, and Minimise closes chat and dim; no dim at 360 and 800 px (full-screen chat).
+  - **Words only:** no chat button carries an icon on any step (destination, dates, travelers, budget, hotel, interests, pace, must-visit, brief) at 360, 800 and 1440 px; Settings, Minimise, Add photos, Send and the brief's Change buttons (with "Change destination/dates/travelers/hotel/must-visit spots" for screen readers) are there, and Change travelers opens that control.
+  - **Progress:** "Step 5 of 9 · Hotel" and "Step 8 of 9 · Spots" in guided mode, "Step 3 of 4 · Hotel" and "Step 4 of 4 · Brief" in free text.
+  - **Messages:** Lemon's avatar shows once per run of her messages, beside the last; the travel wallpaper sits behind the messages at 360, 800 and 1440 px.
+
+  Updated: `page_colours_test.dart` (bubbles now flat lemon-sand and sky blue, semi-bold; the header shows Lemon.ai, Travel planner, Settings, Minimise and "Step 4 of 9 · Budget", no icon buttons), `chat_polish_test.dart` (Send and Add photos as words; interest pills turn bold instead of showing a tick), and tests that found buttons by tooltip now find the words or their screen-reader labels (`lemon_free_mode`, `lemon_media`, `lemon_phase2`, `lemon_redesign`); `lemon_place_label_test.dart` lets the list settle before tapping "Not this one?".
+- Backend: unchanged, **319 passed, 0 failed** (rerun).
+- Not run: the running app (the look has only been seen in the mockup); real touch and screen readers; very large text on a real phone.
+
+## Earlier status — 2026-12-06 (DECISIONS 079 built: hotel asked first, fact-checked, reasoned pick)
+
+- Backend: **319 passed, 0 failed** (offline, `.\venv\Scripts\python.exe -m unittest discover -s tests` in `travel_backend/`). New `tests/test_hotel_check.py` (22):
+  - **Fact check:** a real hotel in the destination is verified, searched only inside the destination's circle; a match with no category is confirmed by a places-to-stay search; a name not on the map is not found; an attraction or café is not a hotel (with what it is); areas never count; a failed lookup or no destination centre is unavailable and never cached; results are cached per name and destination; the endpoint never errors.
+  - **Lemon's pick:** the AI picks from the list and says why (markdown stripped, the rest nearest first, the prompt has the budget and map details); an invented ref, an empty reason, bad JSON or a failure means the nearest with a plain reason; must-visits set the centre; a demo plan never asks the AI; `read_pick` validation.
+  - **Plan:** the traveller's own hotel is on every day (`source: user`, reason dropped) and in the prompt, with alternatives near it; Lemon picks near the must-visits; a demo plan keeps the traveller's hotel.
+  - **Chat:** the hotel is asked after the dates; answers ("Lotte Hotel Seoul", "we're staying at …", "our hotel is …", "you pick", "not yet", "no"); a hotel named up front skips the question; no hotel fields once a plan exists; `_finalize` owns the fields (a hotel isn't a must-visit, "own" without a name asks again, the destination isn't a hotel, the server asks when the model skipped it).
+
+  Updated: `test_hotels.py` (`set_hotel` now goes through the fact check: not found, not a hotel, unavailable), `test_chat_intake.py`, `test_grounded_plan.py` and `test_auto_provider.py` (the hotel question comes before `confirm`; "you pick" at the hotel question is about the hotel). `test_auto_provider.py` also replaces `hotel_check._geocode`/`_lodging_near`, `hotel_pick._ask_model` and `chat_parser._default_hotel_check`.
+- Frontend: `flutter analyze --no-pub` clean; **266 passed, 0 failed**; `flutter build web --no-pub` passes. New `test/hotel_first_test.dart` (17):
+  - **Free text:** asked after the dates, before spots and the brief, and no plan before it's answered; a named hotel is checked once, then the brief and the plan use it; a hotel that doesn't exist, or isn't a place to stay, stops Lemon until the traveller chooses again (the same name isn't checked twice, and a model's claim about it isn't shown); an unchecked hotel is never accepted; "Let Lemon pick"; the brief's row checks a typed hotel directly, and a new destination clears it.
+  - **Guided:** the hotel step comes right after the budget (moved there on 2026-12-06; still 266 passed after the move); a refused hotel keeps the step; the plan carries the checked hotel.
+  - **Stays and UI:** Lemon's pick for the whole trip, then per day after Change hotel, and Undo; the Hotels tab card and the chat's hotel step at 360, 800 and 1440 px; the itinerary shows "Lemon's pick" and her reason; JSON for reasons, checks and chat fields.
+
+  Updated fixtures: chat results with dates now say the hotel was answered (`hotelChoice: 'lemon'`); guided flows tap "Let Lemon pick"; every API fake overrides `checkHotel`.
+- Not run:
+  - the running app;
+  - a live `/lemon/hotel` check against Geoapify, or a live AI hotel pick;
+  - a live model reading `hotel_name` / `hotel_choice`.
+
+## Earlier status — 2026-12-04 (DECISIONS 078 built: a hotel at the start and end of every day)
 
 - Backend: **297 passed, 0 failed** (offline). New `tests/test_hotels.py` (18):
   - **Pick:** nearest to the middle of the confirmed places first, widening the search until hotels are found; duplicates dropped; at most 6; never raises (failure, none found, no confirmed places: no search).

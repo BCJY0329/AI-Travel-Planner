@@ -2,6 +2,7 @@ import '../../widgets/map_action.dart';
 import 'package:flutter/material.dart';
 import '../../config/app_theme.dart';
 import '../../config/discover_content.dart';
+import '../../models/itinerary_models.dart' show HotelStay, TripHotel;
 import '../../models/travel_models.dart';
 import '../../services/place_photos.dart';
 import '../../services/travel_api_service.dart';
@@ -9,7 +10,12 @@ import '../../widgets/page_parts.dart';
 
 class HotelsView extends StatefulWidget {
   const HotelsView(
-      {super.key, this.apiService, this.photos, this.trip, this.onOpenLemon});
+      {super.key,
+      this.apiService,
+      this.photos,
+      this.trip,
+      this.onOpenLemon,
+      this.stays = const []});
 
   /// Opens Lemon's chat from the "Plan with Lemon" band; null hides the band.
   final VoidCallback? onOpenLemon;
@@ -20,6 +26,10 @@ class HotelsView extends StatefulWidget {
 
   /// The planned trip; its destination replaces the current search once.
   final TripContext? trip;
+
+  /// Where the traveller stays (DECISIONS 079): their own hotel once Lemon
+  /// has checked it, or the plan's hotels by day. Empty hides the card.
+  final List<HotelStay> stays;
 
   @override
   State<HotelsView> createState() => _HotelsViewState();
@@ -127,6 +137,10 @@ class _HotelsViewState extends State<HotelsView> {
                 // Two fields: a compact card, not a long bar (as Attractions).
                 search: SearchCard(maxWidth: 940, child: _buildSearchFields()),
               ),
+              if (widget.stays.isNotEmpty) ...[
+                const SizedBox(height: 22),
+                _TripHotelCard(stays: widget.stays),
+              ],
               const SizedBox(height: 22),
               CityChips(
                   cities: _popularCities,
@@ -352,5 +366,109 @@ class _HotelsViewState extends State<HotelsView> {
             ]),
             const SizedBox(height: 14),
             PillButtonTheme(child: MapAction(lat: hotel.lat, lon: hotel.lon)),
+          ])));
+}
+
+/// "Your trip's hotel" above the search (DECISIONS 079): the hotel the
+/// traveller named (checked by Lemon), or Lemon's pick with her reason, with
+/// the days for each when the trip uses more than one.
+class _TripHotelCard extends StatelessWidget {
+  final List<HotelStay> stays;
+  const _TripHotelCard({required this.stays});
+
+  static String _days(List<int> days) {
+    if (days.isEmpty) return '';
+    if (days.length == 1) return 'Day ${days.single}';
+    final run = days.last - days.first == days.length - 1;
+    return run
+        ? 'Days ${days.first}–${days.last}'
+        : 'Days ${days.sublist(0, days.length - 1).join(', ')} and ${days.last}';
+  }
+
+  static String _tag(TripHotel hotel) => hotel.isUsers
+      ? 'Your hotel'
+      : hotel.reason != null
+          ? "Lemon's pick"
+          : 'Suggested by Lemon';
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+      container: true,
+      label: "Your trip's hotel",
+      child: Container(
+          padding: const EdgeInsets.all(22),
+          decoration: BoxDecoration(
+              color: AppTheme.lavenderSubtle,
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(color: AppTheme.border)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Container(
+                  width: 46,
+                  height: 46,
+                  decoration: BoxDecoration(
+                      color: AppTheme.lemonAccent,
+                      borderRadius: BorderRadius.circular(14)),
+                  child: const Icon(Icons.hotel_rounded,
+                      color: AppTheme.textPrimary)),
+              const SizedBox(width: 14),
+              Expanded(
+                  child: Text("YOUR TRIP'S HOTEL",
+                      style: tripHeading.copyWith(
+                          fontSize: 13,
+                          letterSpacing: 1,
+                          color: AppTheme.primary))),
+            ]),
+            for (final stay in stays) ...[
+              const SizedBox(height: 16),
+              Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (stay.days.isNotEmpty)
+                      Text(_days(stay.days),
+                          style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.textSecondary)),
+                    Text(stay.hotel.name,
+                        style: tripHeading.copyWith(
+                            fontSize: 18,
+                            height: 1.3,
+                            color: AppTheme.textPrimary)),
+                    Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                            color: AppTheme.surface,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: AppTheme.border)),
+                        child: Text(_tag(stay.hotel),
+                            style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: AppTheme.primary))),
+                  ]),
+              if (stay.hotel.address?.isNotEmpty == true)
+                Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(stay.hotel.address!,
+                        style: const TextStyle(
+                            color: AppTheme.textSecondary, height: 1.5))),
+              Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                      stay.hotel.isUsers
+                          ? 'Lemon checked it on the map.'
+                          : '${stay.hotel.reason ?? 'Close to your stops.'} '
+                              'Check prices and reviews before booking.',
+                      style: const TextStyle(
+                          color: AppTheme.textSecondary,
+                          fontStyle: FontStyle.italic,
+                          height: 1.45))),
+              const SizedBox(height: 12),
+              PillButtonTheme(
+                  child: MapAction(lat: stay.hotel.lat, lon: stay.hotel.lon)),
+            ],
           ])));
 }

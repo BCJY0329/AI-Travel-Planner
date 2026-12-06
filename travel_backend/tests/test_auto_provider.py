@@ -56,6 +56,11 @@ _legs._route = _offline_lookup
 # DECISIONS 078: the hotel search near a plan's stops.
 from services import hotel_pick as _hotels
 _hotels._search = _offline_lookup
+# DECISIONS 079: Lemon's hotel fact check and her AI pick.
+from services import hotel_check as _hotel_check
+_hotel_check._geocode = _hotel_check._lodging_near = _offline_lookup
+_hotels._ask_model = _offline_lookup
+_chat._default_hotel_check = _offline_lookup
 from services.chat_parser import parse_chat
 from services.itinerary_builder import build_itinerary
 from models.chat import LemonChatRequest
@@ -1092,7 +1097,8 @@ class AutoTests(unittest.IsolatedAsyncioTestCase):
         # Dates relative to today: past dates are refused since DECISIONS 059.
         start = datetime.now().date() + timedelta(days=30)
         messages = [{'role': 'user', 'content': value} for value in
-                    ['Kyoto', start.isoformat(), (start + timedelta(days=2)).isoformat(), '2', 'medium', 'food']]
+                    ['Kyoto', start.isoformat(), (start + timedelta(days=2)).isoformat(), '2', 'medium', 'food',
+                     'you pick']]
         with patch.object(auto, '_FALLBACK_ORDER', [provider('bad', RuntimeError())]):
             result = await parse_chat(LemonChatRequest(provider='auto', messages=messages))
         expected = await parse_chat(LemonChatRequest(provider='mock', messages=messages))

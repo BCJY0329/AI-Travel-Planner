@@ -13,6 +13,17 @@ import 'package:travel_planner_frontend/services/lemon_api_service.dart';
 import 'package:travel_planner_frontend/widgets/lemon_chat_panel.dart';
 
 class Phase2Api extends LemonApiService {
+  // Lemon's hotel check (DECISIONS 079), offline.
+  final List<(String, String)> hotelChecks = [];
+  HotelCheck Function(String name)? hotelAnswer;
+  @override
+  Future<HotelCheck> checkHotel(String name, String destination) async {
+    hotelChecks.add((name, destination));
+    return hotelAnswer?.call(name) ??
+        const HotelCheck(
+            status: 'unavailable',
+            reply: LemonApiService.hotelUnavailableReply);
+  }
   // Travel legs (DECISIONS 074 A), offline.
   @override
   Future<DayLegs> getLegs(ItineraryDay day) async => const DayLegs();
@@ -116,6 +127,8 @@ LemonChatResult paris(
         startDate: dates ? startIso : null,
         endDate: dates ? endIso : null,
         nextField: dates ? 'confirm' : 'dates',
+        // The hotel question is answered: Lemon picks (DECISIONS 079).
+        hotelChoice: dates ? 'lemon' : null,
         mustVisit: mustVisit,
         pace: pace,
         inferred: inferred,
@@ -330,7 +343,7 @@ void main() {
         await tester.tap(find.text('Louvre Museum'));
         await tester.pumpAndSettle();
         expect(c.mustVisit.map((m) => m.name), ['Louvre Museum']);
-        expect(find.byTooltip('Remove Louvre Museum'), findsOneWidget);
+        expect(find.bySemanticsLabel('Remove Louvre Museum'), findsOneWidget);
         expect(find.text('Must-visit'), findsOneWidget);
         expect(find.text('Pace'), findsOneWidget);
         expect(tester.takeException(), isNull, reason: 'width $width');
@@ -357,7 +370,7 @@ void main() {
       expect(api.planned!.pace, 'packed');
     });
 
-    test('Guided mode asks pace, then must-visit spots, then the brief',
+    test('Guided mode asks the hotel after the budget, then pace, must-visit spots and the brief',
         () async {
       final api = Phase2Api()
         ..spots = parisSpots
@@ -372,6 +385,11 @@ void main() {
       c.setDates(start, start.add(const Duration(days: 1)));
       c.setTravelers(2);
       c.setBudget('low');
+      // The hotel right after the budget (DECISIONS 079).
+      expect(c.nextField, 'hotel');
+      expect(c.messages.where((m) => m.type == ChatMessageType.spots), isEmpty);
+      c.leaveHotelToLemon();
+      expect((c.hotelChoice, c.nextField), ('lemon', 'interests'));
       c.setInterests(['Food']);
       expect(c.nextField, 'pace');
       c.setPace('relaxed');
@@ -399,6 +417,7 @@ void main() {
       c.setDates(start, start.add(const Duration(days: 1)));
       c.setTravelers(1);
       c.setBudget('high');
+      c.leaveHotelToLemon();
       c.setInterests(['Nature']);
       c.setPace('balanced');
       await c.surpriseSpots();

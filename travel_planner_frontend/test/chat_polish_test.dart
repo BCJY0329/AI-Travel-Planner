@@ -43,14 +43,16 @@ void main() {
     return c;
   }
 
-  testWidgets('Pill chat box holds the field and the send arrow',
+  testWidgets('Pill chat box holds the field and a Send button',
       (tester) async {
     await panel(tester);
     expect(find.text('Try Kyoto, or a beach trip in Bali'), findsOneWidget);
-    expect(find.byIcon(Icons.arrow_upward_rounded), findsOneWidget);
+    // Words only (DECISIONS 080): no arrow icon.
+    expect(find.byIcon(Icons.arrow_upward_rounded), findsNothing);
+    expect(find.text('Add photos'), findsOneWidget);
     // The send button sits inside the pill, to the right of the field.
     final field = tester.getRect(find.byType(TextField));
-    final send = tester.getRect(find.byTooltip('Send message'));
+    final send = tester.getRect(find.text('Send'));
     expect(send.left, greaterThan(field.right - 1));
     expect((send.center.dy - field.center.dy).abs(), lessThan(4));
     expect(tester.takeException(), isNull);
@@ -62,7 +64,7 @@ void main() {
     final greeting = tester.widget<RiseIn>(find.byType(RiseIn).first);
     expect(greeting.play, isFalse, reason: 'shown when the panel opened');
     await tester.enterText(find.byType(TextField), 'Kyoto');
-    await tester.tap(find.byTooltip('Send message'));
+    await tester.tap(find.text('Send'));
     await tester.pump();
     final rises = tester.widgetList<RiseIn>(find.byType(RiseIn)).toList();
     expect(rises.where((r) => r.play).length, greaterThanOrEqualTo(1));
@@ -76,7 +78,7 @@ void main() {
     final api = FakeLemonApi()..pending = Completer<LemonChatResult>();
     await panel(tester, api: api);
     await tester.enterText(find.byType(TextField), 'Kyoto');
-    await tester.tap(find.byTooltip('Send message'));
+    await tester.tap(find.text('Send'));
     await tester.pump();
     expect(find.byType(TypingDots), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);
@@ -95,6 +97,7 @@ void main() {
       ..endDate = '2026-11-16'
       ..travelers = 2
       ..budgetLevel = 'medium'
+      ..leaveHotelToLemon()
       ..setInterests(['Food'])
       ..setPace('balanced')
       ..confirmSpots();
@@ -129,32 +132,28 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Picked interests fill sky blue and show a tick', (tester) async {
+  testWidgets('Picked interests fill sky blue and turn bold, words only',
+      (tester) async {
     await panel(tester, field: 'interests');
     expect(find.byType(InterestPill), findsNWidgets(8));
+    // Words only (DECISIONS 080): no icons in the pills.
     expect(
         find.descendant(
-            of: find.byType(InterestPill),
-            matching: find.byIcon(Icons.check_rounded)),
+            of: find.byType(InterestPill), matching: find.byType(Icon)),
         findsNothing);
+    FontWeight? weight() =>
+        tester.widget<Text>(find.text('Food')).style?.fontWeight;
+    expect(weight(), FontWeight.w600);
     await tester.tap(find.text('Food'));
     await tester.pumpAndSettle();
     final food =
         find.ancestor(of: find.text('Food'), matching: find.byType(Material));
     expect(tester.widget<Material>(food.first).color, AppTheme.cta);
-    expect(
-        find.descendant(
-            of: find.byType(InterestPill),
-            matching: find.byIcon(Icons.check_rounded)),
-        findsOneWidget);
+    expect(weight(), FontWeight.w800);
     expect(find.text('1 picked · tap again to remove'), findsOneWidget);
     await tester.tap(find.text('Food'));
     await tester.pumpAndSettle();
-    expect(
-        find.descendant(
-            of: find.byType(InterestPill),
-            matching: find.byIcon(Icons.check_rounded)),
-        findsNothing);
+    expect(weight(), FontWeight.w600);
     expect(tester.takeException(), isNull);
   });
 

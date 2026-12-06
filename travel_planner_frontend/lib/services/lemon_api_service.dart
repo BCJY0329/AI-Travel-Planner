@@ -145,6 +145,40 @@ class LemonApiService {
     return const DayLegs(failed: true);
   }
 
+  /// Lemon's fact check of a hotel the traveller named before planning
+  /// (DECISIONS 079): it must exist, be a place to stay and be in
+  /// [destination]. The backend answers within 15 s with a status and never
+  /// errors, so this never throws either: a failure is 'unavailable', and an
+  /// unchecked hotel is never accepted.
+  static const hotelTimeout = Duration(seconds: 20);
+  static const hotelUnavailableReply =
+      "I can't check hotels on the map right now. 🏨 Please try again in a "
+      'moment, or let me pick one for you.';
+
+  Future<HotelCheck> checkHotel(String name, String destination) async {
+    final uri = Uri.parse('${ApiConfig.baseUrl}/lemon/hotel');
+    try {
+      final response = await http
+          .post(uri,
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode({
+                'name': name.length > 200 ? name.substring(0, 200) : name,
+                'destination': destination.length > 120
+                    ? destination.substring(0, 120)
+                    : destination,
+              }))
+          .timeout(hotelTimeout);
+      if (response.statusCode == 200) {
+        return HotelCheck.fromJson(
+            jsonDecode(response.body) as Map<String, dynamic>);
+      }
+    } catch (_) {
+      // Falls through to 'unavailable'.
+    }
+    return const HotelCheck(
+        status: 'unavailable', reply: hotelUnavailableReply);
+  }
+
   /// Mirrors travel_backend/services/itinerary_builder.py: 3-day windows run
   /// 3 at a time, each wave gets 75 s. The extra 25 s covers the backend's
   /// 10 s context lookup plus response slack (the original 100 s for one wave).

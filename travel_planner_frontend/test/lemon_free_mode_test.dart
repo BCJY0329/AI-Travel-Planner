@@ -10,6 +10,17 @@ import 'package:travel_planner_frontend/services/lemon_api_service.dart';
 import 'package:travel_planner_frontend/widgets/lemon_chat_panel.dart';
 
 class QueueLemonApi extends LemonApiService {
+  // Lemon's hotel check (DECISIONS 079), offline.
+  final List<(String, String)> hotelChecks = [];
+  HotelCheck Function(String name)? hotelAnswer;
+  @override
+  Future<HotelCheck> checkHotel(String name, String destination) async {
+    hotelChecks.add((name, destination));
+    return hotelAnswer?.call(name) ??
+        const HotelCheck(
+            status: 'unavailable',
+            reply: LemonApiService.hotelUnavailableReply);
+  }
   // Travel legs (DECISIONS 074 A), offline.
   @override
   Future<DayLegs> getLegs(ItineraryDay day) async => const DayLegs();
@@ -83,6 +94,7 @@ LemonChatResult tokyo(
         destination: 'Tokyo',
         startDate: startIso,
         endDate: endIso,
+        hotelChoice: 'lemon',
         travelers: travelers,
         budgetLevel: budget,
         interests: interests,
@@ -290,6 +302,7 @@ void main() {
           reply: "There's more than one Paris! Which one do you mean?",
           startDate: startIso,
           endDate: endIso,
+          hotelChoice: 'lemon',
           destinationStatus: 'ambiguous',
           destinationOptions: ['Paris, France', 'Paris, Texas, United States'],
           nextField: 'destination'));
@@ -326,7 +339,7 @@ void main() {
     final c = free(QueueLemonApi(), store);
     addTearDown(c.dispose);
     await pumpPanel(tester, c);
-    await tester.tap(find.byTooltip('Chat settings'));
+    await tester.tap(find.text('Settings'));
     await tester.pumpAndSettle();
     expect(find.text('CHAT MODE'), findsOneWidget);
     await tester
@@ -352,13 +365,13 @@ void main() {
     // Travelers, budget, pace and must-visit (DECISIONS 069).
     expect(find.text('Default'), findsNWidgets(4));
     // The brief is taller now (pace, must-visit): centre the row first.
-    await tester.ensureVisible(find.byTooltip('Edit travelers'));
+    await tester.ensureVisible(find.bySemanticsLabel('Change travelers'));
     await tester.pumpAndSettle();
     await tester.drag(find.byType(ListView).first, const Offset(0, -60));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.byTooltip('Edit travelers'));
+    await tester.ensureVisible(find.bySemanticsLabel('Change travelers'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Edit travelers'));
+    await tester.tap(find.bySemanticsLabel('Change travelers'));
     await tester.pumpAndSettle();
     expect(c.editingField, 'travelers');
     expect(find.text('Keep it as is'), findsOneWidget);

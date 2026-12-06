@@ -83,28 +83,33 @@ class TypingDots extends StatelessWidget {
       child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 4),
           child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.end,
               mainAxisSize: MainAxisSize.min,
               children: [
-                const LemonAvatarImage(radius: 18),
+                const LemonAvatarImage(radius: 14),
                 const SizedBox(width: 8),
+                // Lemon's flat bubble (DECISIONS 080).
                 Container(
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 16, vertical: 16),
+                        horizontal: 16, vertical: 14),
                     decoration: BoxDecoration(
-                        color: AppTheme.surface,
-                        border: Border.all(color: AppTheme.lemonBubbleEdge),
+                        color: AppTheme.lemonBubble,
                         borderRadius: const BorderRadius.only(
-                            topLeft: Radius.circular(4),
-                            topRight: Radius.circular(18),
-                            bottomLeft: Radius.circular(18),
-                            bottomRight: Radius.circular(18)),
+                            topLeft: Radius.circular(16),
+                            topRight: Radius.circular(16),
+                            bottomLeft: Radius.circular(4),
+                            bottomRight: Radius.circular(16)),
                         boxShadow: [
                           BoxShadow(
                               color:
+                                  AppTheme.bubbleShadow.withValues(alpha: .10),
+                              blurRadius: 1,
+                              offset: const Offset(0, 1)),
+                          BoxShadow(
+                              color:
                                   AppTheme.bubbleShadow.withValues(alpha: .08),
-                              blurRadius: 10,
-                              offset: const Offset(0, 3))
+                              blurRadius: 6,
+                              offset: const Offset(0, 2))
                         ]),
                     child: AmbientMotion(
                         period: const Duration(milliseconds: 1100),
@@ -144,7 +149,7 @@ class TypingDots extends StatelessWidget {
             width: 7,
             height: 7,
             decoration: BoxDecoration(
-                color: const Color(0xFFC9B48C).withValues(alpha: alpha),
+                color: const Color(0xFF9A7A4C).withValues(alpha: alpha),
                 shape: BoxShape.circle)));
   }
 }
@@ -312,19 +317,16 @@ class _SlidingBar extends StatelessWidget {
   }
 }
 
-/// A large fixed-choice pill (budget): an icon tile, a bold label, a hint
-/// line and a tick that fills when chosen. Sky blue with a solid shadow
-/// once picked, white with a pale sky edge before.
+/// A fixed choice (budget, pace) with a hint line: words only (DECISIONS
+/// 080). A white card with a grey edge, sky blue with a sky edge once picked.
 class OptionPill extends StatefulWidget {
   final String label, hint;
-  final IconData icon;
   final bool selected;
   final VoidCallback onPressed;
   const OptionPill(
       {super.key,
       required this.label,
       required this.hint,
-      required this.icon,
       required this.selected,
       required this.onPressed});
   @override
@@ -345,25 +347,27 @@ class _OptionPillState extends State<OptionPill> {
         child: AnimatedContainer(
             duration: duration,
             curve: AppTheme.motionCurve,
-            transform: Matrix4.translationValues(0, _hover ? -1 : 0, 0),
             decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(999),
+                borderRadius: BorderRadius.circular(14),
                 boxShadow: [
                   BoxShadow(
-                      color: AppTheme.ctaShadow
-                          .withValues(alpha: on ? .5 : (_hover ? .32 : .2)),
-                      blurRadius: on || _hover ? 14 : 8,
-                      offset: Offset(0, on || _hover ? 5 : 2))
+                      color: AppTheme.primaryDark
+                          .withValues(alpha: on || _hover ? .14 : .08),
+                      blurRadius: on || _hover ? 6 : 3,
+                      offset: const Offset(0, 1))
                 ]),
             child: Material(
-                color: on ? AppTheme.cta : AppTheme.surface,
-                shape: StadiumBorder(
+                color: on ? AppTheme.skyBlue : AppTheme.surface,
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
                     side: _focus && AppTheme.showFocus
                         ? AppTheme.focusSide
                         : BorderSide(
-                            color: on || _hover
+                            color: on
                                 ? AppTheme.ctaEdge
-                                : AppTheme.skyBlue,
+                                : _hover
+                                    ? AppTheme.skyBlue
+                                    : const Color(0xFFD6DEE8),
                             width: 1.5)),
                 clipBehavior: Clip.antiAlias,
                 child: InkWell(
@@ -371,73 +375,40 @@ class _OptionPillState extends State<OptionPill> {
                     onHover: (v) => setState(() => _hover = v),
                     onFocusChange: (v) => setState(() => _focus = v),
                     child: ConstrainedBox(
-                        constraints: const BoxConstraints(minHeight: 60),
+                        constraints: const BoxConstraints(minHeight: 56),
                         child: Padding(
-                            padding: const EdgeInsets.fromLTRB(8, 8, 14, 8),
-                            child: Row(children: [
-                              Container(
-                                  width: 44,
-                                  height: 44,
-                                  decoration: BoxDecoration(
-                                      color:
-                                          on ? AppTheme.surface : AppTheme.sky,
-                                      shape: BoxShape.circle),
-                                  child: Icon(widget.icon,
-                                      size: 22, color: AppTheme.primary)),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                  child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                    Text(widget.label,
-                                        style: AppTheme.buttonText(size: 15.5)
-                                            .copyWith(
-                                                color: AppTheme.ctaInk,
-                                                height: 1.25)),
-                                    const SizedBox(height: 1),
-                                    // 6.4:1 on white, 4.9:1 on cta.
-                                    Text(widget.hint,
-                                        style: const TextStyle(
-                                            fontFamily: AppTheme.chatFont,
-                                            color: Color(0xFF44566E),
-                                            fontSize: 13,
-                                            height: 1.35)),
-                                  ])),
-                              const SizedBox(width: 8),
-                              AnimatedContainer(
-                                  duration: duration,
-                                  width: 24,
-                                  height: 24,
-                                  decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      color: on
-                                          ? AppTheme.ctaInk
-                                          : Colors.transparent,
-                                      border: Border.all(
-                                          color: on
-                                              ? AppTheme.ctaInk
-                                              : AppTheme.ctaEdge,
-                                          width: 2)),
-                                  child: on
-                                      ? const Icon(Icons.check_rounded,
-                                          size: 15, color: AppTheme.surface)
-                                      : null),
-                            ])))))));
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 10),
+                            child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(widget.label,
+                                      style: AppTheme.buttonText(size: 15)
+                                          .copyWith(
+                                              color: AppTheme.ctaInk,
+                                              height: 1.25)),
+                                  const SizedBox(height: 2),
+                                  // 6.4:1 on white, 5.6:1 on skyBlue.
+                                  Text(widget.hint,
+                                      style: const TextStyle(
+                                          fontFamily: AppTheme.chatFont,
+                                          color: Color(0xFF44566E),
+                                          fontSize: 13,
+                                          height: 1.35)),
+                                ])))))));
   }
 }
 
-/// A small multi-choice pill (interests) with its own icon. Picked pills
-/// fill sky blue with a shadow, and the icon pops into a tick.
+/// A small multi-choice pill (interests, popular spots): words only
+/// (DECISIONS 080). Picked pills fill sky blue and turn bold.
 class InterestPill extends StatefulWidget {
   final String label;
-  final IconData icon;
   final bool selected;
   final ValueChanged<bool> onChanged;
   const InterestPill(
       {super.key,
       required this.label,
-      required this.icon,
       required this.selected,
       required this.onChanged});
   @override
@@ -449,22 +420,22 @@ class _InterestPillState extends State<InterestPill> {
   @override
   Widget build(BuildContext context) {
     final on = widget.selected;
-    final reduced = MediaQuery.disableAnimationsOf(context);
-    final duration = reduced ? Duration.zero : AppTheme.motionFast;
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : AppTheme.motionFast;
     return Semantics(
         toggled: on,
         child: AnimatedContainer(
             duration: duration,
             curve: AppTheme.motionCurve,
-            transform: Matrix4.translationValues(0, _hover ? -1 : 0, 0),
             decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(999),
                 boxShadow: [
                   BoxShadow(
-                      color: AppTheme.ctaShadow
-                          .withValues(alpha: on ? .45 : (_hover ? .3 : .18)),
-                      blurRadius: on || _hover ? 12 : 6,
-                      offset: Offset(0, on || _hover ? 4 : 2))
+                      color: AppTheme.primaryDark
+                          .withValues(alpha: on || _hover ? .14 : .07),
+                      blurRadius: on || _hover ? 6 : 3,
+                      offset: const Offset(0, 1))
                 ]),
             child: Material(
                 color: on ? AppTheme.cta : AppTheme.surface,
@@ -472,9 +443,11 @@ class _InterestPillState extends State<InterestPill> {
                     side: _focus && AppTheme.showFocus
                         ? AppTheme.focusSide
                         : BorderSide(
-                            color: on || _hover
+                            color: on
                                 ? AppTheme.ctaEdge
-                                : AppTheme.skyBlue,
+                                : _hover
+                                    ? AppTheme.skyBlue
+                                    : const Color(0xFFD6DEE8),
                             width: 1.5)),
                 clipBehavior: Clip.antiAlias,
                 child: InkWell(
@@ -484,41 +457,23 @@ class _InterestPillState extends State<InterestPill> {
                     child: ConstrainedBox(
                         constraints: const BoxConstraints(minHeight: 44),
                         child: Padding(
-                            padding: const EdgeInsets.fromLTRB(11, 8, 15, 8),
-                            child:
-                                Row(mainAxisSize: MainAxisSize.min, children: [
-                              AnimatedSwitcher(
-                                  duration: reduced
-                                      ? Duration.zero
-                                      : const Duration(milliseconds: 300),
-                                  transitionBuilder: (child, a) =>
-                                      ScaleTransition(
-                                          scale: CurvedAnimation(
-                                              parent: a,
-                                              curve: Curves.easeOutBack),
-                                          child: child),
-                                  child: Icon(
-                                      on ? Icons.check_rounded : widget.icon,
-                                      key: ValueKey(on),
-                                      size: 18,
-                                      color: on
-                                          ? AppTheme.ctaInk
-                                          : AppTheme.primary)),
-                              const SizedBox(width: 7),
-                              // Spot names can be long (DECISIONS 069): the
-                              // label shrinks rather than overflow a phone.
-                              Flexible(
-                                  child: Text(widget.label,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: AppTheme.buttonText(
-                                              size: 14,
-                                              weight: on
-                                                  ? FontWeight.w700
-                                                  : FontWeight.w600)
-                                          .copyWith(
-                                              color: on
-                                                  ? AppTheme.ctaInk
-                                                  : AppTheme.textPrimary))),
-                            ])))))));
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 8),
+                            // Spot names can be long (DECISIONS 069): the
+                            // label shrinks rather than overflow a phone.
+                            child: Center(
+                                widthFactor: 1,
+                                child: Text(widget.label,
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.center,
+                                    style: AppTheme.buttonText(
+                                            size: 14,
+                                            weight: on
+                                                ? FontWeight.w800
+                                                : FontWeight.w600)
+                                        .copyWith(
+                                            color: on
+                                                ? AppTheme.ctaInk
+                                                : AppTheme.textPrimary)))))))));
   }
 }

@@ -49,6 +49,7 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     _chat.itineraryNotifier.addListener(_updated);
     _chat.moveNotifier.addListener(_moved);
+    _chat.stayNotifier.addListener(_updated);
   }
 
   void _updated() {
@@ -100,6 +101,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void dispose() {
     _chat.itineraryNotifier.removeListener(_updated);
     _chat.moveNotifier.removeListener(_moved);
+    _chat.stayNotifier.removeListener(_updated);
     _chat.dispose();
     super.dispose();
   }
@@ -230,7 +232,8 @@ class _HomeScreenState extends State<HomeScreen> {
                                       child: HotelsView(
                                           onOpenLemon: _openChat,
                                           photos: _photos,
-                                          trip: _chat.latestTrip))
+                                          trip: _chat.latestTrip,
+                                          stays: _chat.stayNotifier.value))
                                   : const SizedBox.shrink(),
                               _visited.contains(3)
                                   ? TripTypography(
@@ -260,6 +263,28 @@ class _HomeScreenState extends State<HomeScreen> {
                           right: 20,
                           bottom: 16,
                           child: LemonBubble(onTap: _openChat)),
+                    // Wide screens dim the page behind the open chat; a tap
+                    // on it minimises the chat, which keeps working (DECISIONS
+                    // 080). Phones show the chat full screen instead.
+                    if (_open && !compact)
+                      Positioned.fill(
+                          child: Semantics(
+                              label: 'Minimise Lemon chat',
+                              button: true,
+                              child: GestureDetector(
+                                  key: const ValueKey('chat-scrim'),
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: () => setState(() => _open = false),
+                                  child: TweenAnimationBuilder<double>(
+                                      tween: Tween(begin: 0, end: .35),
+                                      duration:
+                                          MediaQuery.disableAnimationsOf(
+                                                  context)
+                                              ? Duration.zero
+                                              : AppTheme.motionFast,
+                                      builder: (_, alpha, __) => ColoredBox(
+                                          color: AppTheme.chatScrim
+                                              .withValues(alpha: alpha)))))),
                     if (_open)
                       Positioned(
                           right: compact ? 0 : 20,

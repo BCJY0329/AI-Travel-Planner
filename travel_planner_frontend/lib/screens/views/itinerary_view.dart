@@ -632,7 +632,12 @@ class _HotelRow extends StatelessWidget {
             borderRadius: BorderRadius.circular(8),
             border: Border.all(
                 color: hotel.isUsers ? AppTheme.border : _tipBorder)),
-        child: Text(hotel.isUsers ? 'Your hotel' : 'Suggested by Lemon',
+        child: Text(
+            hotel.isUsers
+                ? 'Your hotel'
+                : hotel.reason != null
+                    ? "Lemon's pick"
+                    : 'Suggested by Lemon',
             style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w700,
@@ -695,11 +700,13 @@ class _HotelRow extends StatelessWidget {
                                         fontSize: 13.5,
                                         height: 1.35))),
                           if (start && !hotel.isUsers)
-                            const Padding(
-                                padding: EdgeInsets.only(top: 4),
+                            Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                // Lemon's reason for her pick (DECISIONS 079).
                                 child: Text(
-                                    'Close to your stops. Check prices and reviews before booking.',
-                                    style: TextStyle(
+                                    '${hotel.reason ?? 'Close to your stops.'} '
+                                    'Check prices and reviews before booking.',
+                                    style: const TextStyle(
                                         color: AppTheme.textSecondary,
                                         fontSize: 12.5,
                                         fontStyle: FontStyle.italic,

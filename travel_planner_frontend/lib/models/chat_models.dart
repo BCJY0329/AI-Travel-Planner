@@ -1,4 +1,5 @@
-import 'itinerary_models.dart' show MustVisitPlace, PlanEdit, cleanAiText;
+import 'itinerary_models.dart'
+    show MustVisitPlace, PlanEdit, TripHotel, cleanAiText;
 
 /// One turn of the raw conversation, sent to the backend so it has full
 /// context on every request (the backend itself is stateless between calls).
@@ -67,6 +68,11 @@ class LemonChatResult {
   /// When [intent] is 'edit_plan': the change to make to the plan.
   final PlanEdit? edit;
 
+  /// Before a plan (DECISIONS 079): the hotel the traveller named, unchecked
+  /// (the app has it fact-checked), and 'own' or 'lemon' (left to Lemon).
+  final String? hotelName;
+  final String? hotelChoice;
+
   LemonChatResult({
     required this.reply,
     this.destination,
@@ -88,6 +94,8 @@ class LemonChatResult {
     this.mustVisit = const [],
     this.spotsToLemon = false,
     this.edit,
+    this.hotelName,
+    this.hotelChoice,
   });
 
   static List<String> _strings(Object? value) =>
@@ -128,5 +136,37 @@ class LemonChatResult {
             .toList(),
         spotsToLemon: json['spots_to_lemon'] as bool? ?? false,
         edit: PlanEdit.fromJson(json['edit']),
+        hotelName: (json['hotel_name'] as String?)?.trim().isNotEmpty == true
+            ? (json['hotel_name'] as String).trim()
+            : null,
+        hotelChoice: const ['own', 'lemon'].contains(json['hotel_choice'])
+            ? json['hotel_choice'] as String
+            : null,
       );
+}
+
+/// Lemon's fact check of a hotel the traveller named (DECISIONS 079):
+/// 'verified' ([hotel] set), 'not_found', 'not_a_hotel' or 'unavailable'.
+class HotelCheck {
+  final String status;
+  final TripHotel? hotel;
+  final String? foundName;
+  final String reply;
+
+  const HotelCheck(
+      {required this.status, this.hotel, this.foundName, this.reply = ''});
+
+  bool get verified => status == 'verified' && hotel != null;
+
+  factory HotelCheck.fromJson(Map<String, dynamic> json) {
+    const known = ['verified', 'not_found', 'not_a_hotel', 'unavailable'];
+    final status = known.contains(json['status'])
+        ? json['status'] as String
+        : 'unavailable';
+    return HotelCheck(
+        status: status,
+        hotel: TripHotel.fromJson(json['hotel']),
+        foundName: json['found_name'] as String?,
+        reply: cleanAiText(json['reply'] as String? ?? ''));
+  }
 }

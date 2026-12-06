@@ -86,7 +86,7 @@ class MockExtractionTests(unittest.TestCase):
         self.assertEqual((r.travelers, r.budget_level), (2, 'medium'))
         self.assertEqual(r.interests, ['Food', 'Culture & history'])
         self.assertEqual(r.inferred, ['travelers'])
-        self.assertEqual(r.next_field, 'confirm')
+        self.assertEqual(r.next_field, 'hotel')  # DECISIONS 079: asked before the brief
         self.assertTrue(r.fallback_used)
 
     def test_date_shapes(self):
@@ -138,7 +138,9 @@ class MockExtractionTests(unittest.TestCase):
         r = self.parse('Kyoto', '2026-12-01', '2026-12-03', '2', 'medium', 'food')
         self.assertEqual((r.destination, r.travelers, r.budget_level, r.interests),
                          ('Kyoto', 2, 'medium', ['Food']))
-        self.assertEqual(r.next_field, 'confirm')
+        self.assertEqual((r.next_field, r.hotel_name, r.hotel_choice), ('hotel', None, None))
+        r = self.parse('Kyoto', '2026-12-01', '2026-12-03', '2', 'medium', 'food', 'not yet')
+        self.assertEqual((r.next_field, r.hotel_choice), ('confirm', 'lemon'))
         self.assertFalse(r.ready)
 
     def test_place_names_with_interest_words_are_places(self):
@@ -152,7 +154,10 @@ class MockExtractionTests(unittest.TestCase):
 
     def test_confirmation_needs_the_summary_first(self):
         self.assertFalse(self.parse('yes Rome Dec 3-5').ready)
+        # "plan it" at the hotel question leaves the hotel to Lemon; the brief comes first.
         r = self.parse('Rome Dec 3-5', 'yes, plan it')
+        self.assertEqual((r.ready, r.hotel_choice, r.next_field), (False, 'lemon', 'confirm'))
+        r = self.parse('Rome Dec 3-5', 'you pick', 'yes, plan it')
         self.assertTrue(r.ready)
         self.assertIsNone(r.next_field)
 
@@ -187,7 +192,7 @@ class FinalizeTests(unittest.IsolatedAsyncioTestCase):
                                lookup=lookup or lookup_returning(KYOTO), today=TODAY)
 
     async def test_good_trip_is_verified(self):
-        r = await self.final(budget_level='Medium', travelers=2)
+        r = await self.final(budget_level='Medium', travelers=2, hotel_choice='lemon', next_field='confirm')
         self.assertEqual((r.destination_status, r.budget_level, r.next_field, r.reply),
                          ('verified', 'medium', 'confirm', 'model reply'))
 
@@ -435,7 +440,7 @@ class SameNamePlaceTests(unittest.IsolatedAsyncioTestCase):
         results = [ranked('Rome', 'Lazio', 'Italy', 'it', 'city', .86),
                    ranked('Rome', 'Georgia', 'United States', 'us', 'city', .53)]
         r = await _finalize(LemonChatResponse(reply='r', destination='Rome', start_date='2026-12-01',
-                                              end_date='2026-12-03'),
+                                              end_date='2026-12-03', hotel_choice='lemon'),
                             check_place=True, lookup=lookup_returning(results), today=TODAY)
         self.assertEqual((r.destination, r.destination_status, r.destination_label),
                          ('Rome', 'verified', 'Rome, Italy'))

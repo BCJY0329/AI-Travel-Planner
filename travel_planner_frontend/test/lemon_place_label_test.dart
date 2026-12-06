@@ -17,6 +17,7 @@ LemonChatResult paris({List<String> alternatives = const []}) =>
         destinationAlternatives: alternatives,
         startDate: startIso,
         endDate: endIso,
+        hotelChoice: 'lemon',
         destinationStatus: 'verified',
         nextField: 'confirm');
 
@@ -31,8 +32,10 @@ void main() {
     });
     expect(r.destinationLabel, 'Rome, Italy');
     expect(r.destinationAlternatives, ['Rome, Georgia, United States']);
-    expect(LemonChatResult.fromJson({'reply': 'x', 'destination_label': ' '})
-        .destinationLabel, isNull);
+    expect(
+        LemonChatResult.fromJson({'reply': 'x', 'destination_label': ' '})
+            .destinationLabel,
+        isNull);
   });
 
   test('The plan and search tabs use the exact place', () async {
@@ -54,6 +57,7 @@ void main() {
           destinationStatus: 'unverified',
           startDate: startIso,
           endDate: endIso,
+          hotelChoice: 'lemon',
           nextField: 'confirm'));
     final c = free(api);
     addTearDown(c.dispose);
@@ -137,6 +141,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Paris, France'), findsOneWidget);
       await tester.ensureVisible(find.text('Not this one?'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Not this one?'));
       await tester.pumpAndSettle();
       expect(find.text('Which Paris, France did you mean?'), findsOneWidget);
@@ -161,6 +166,7 @@ void main() {
     await tester.testTextInput.receiveAction(TextInputAction.send);
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Not this one?'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Not this one?'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Somewhere else…'));

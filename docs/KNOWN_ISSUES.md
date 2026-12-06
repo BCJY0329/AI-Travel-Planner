@@ -4,16 +4,30 @@
 
 Source-inspected on 2026-10-08 against the current working tree. The initial review made no application fixes; subsequent repairs are recorded below, and the dated sections are chronological (later entries supersede earlier ones).
 
-**Open as of 2026-12-04 (after DECISIONS 077):** as below, plus KI-40 (moving stops), KI-41 (travel rows over a meal with no set place, deferred) and KI-42 (hotels, DECISIONS 078). KI-39 is updated for part B. Parts A and B are offline-tested only. No live call to `approximated_transit` has been made, and neither part has been seen in the running app.
+**Open as of 2026-12-06 (after DECISIONS 080):** as below, plus KI-43 (chat restyle). DECISIONS 080 is tested with widget tests only and hasn't been seen in the running app.
 
-## Hotels: known limits (KI-42) — 2026-12-04
+## Chat restyle: known limits (KI-43) — 2026-12-06
 
-**Open, by design for now (DECISIONS 078).**
-- **No prices, stars or ratings.** Geoapify gives name, address and location only, so Lemon picks by location and can't match the budget. The app says to check prices and reviews before booking.
-- **One middle for the whole trip.** On a spread-out trip (day trips, two areas) the suggested hotel may be far from some days; set another for those days in the chat.
+**Open, by design for now (DECISIONS 080).**
+- **The dim covers the page while the chat is open on wide screens.** Browsing while a plan builds now means minimising the chat first (a tap on the dim does it; the plan keeps building).
+- **Emoji on Lemon's yellow bubbles** are a little quieter than on the old white ones (055 chose white for that reason); the user chose the yellow.
+- **Header buttons wrap under Lemon's name** on narrow screens or with large text; they then sit at the start of their line, not the end.
+- **Controls scroll with the messages** (on a white card), not in a fixed tray; on a short screen the current step's buttons can be scrolled away like before.
+
+**Earlier, as of 2026-12-06 (after DECISIONS 079):** as below; KI-42 (hotels) is updated for 079. DECISIONS 079 is offline-tested only: no live `/lemon/hotel` check or live AI hotel pick has been made, and it hasn't been seen in the running app.
+
+**Earlier, as of 2026-12-04 (after DECISIONS 077):** as below, plus KI-40 (moving stops), KI-41 (travel rows over a meal with no set place, deferred) and KI-42 (hotels, DECISIONS 078). KI-39 is updated for part B. Parts A and B are offline-tested only. No live call to `approximated_transit` has been made, and neither part has been seen in the running app.
+
+## Hotels: known limits (KI-42) — 2026-12-04, updated 2026-12-06 (DECISIONS 079)
+
+**Open, by design for now (DECISIONS 078, 079).**
+- **No prices or ratings.** Geoapify gives name, address, location and sometimes OSM tags (stars, brand, a Wikidata link). Lemon's "best" pick leans on the AI's general knowledge of how well known a hotel is, which can be wrong or out of date; she is told never to claim prices, ratings or amenities. The app says to check prices and reviews before booking.
+- **Fact check limits.** "Exists" means the map (OpenStreetMap via Geoapify) knows it: a real, new or little-known hotel missing from the map is reported as not found; the traveller can let Lemon pick or try another spelling. A geocoder result with no category is confirmed only if a place to stay is listed within 150 m. Name matching is the must-visit matcher, so "Lotte Hotel" can match "Lotte Hotel Seoul" (wanted) and the map's name is said back.
+- **One centre for the whole trip.** On a spread-out trip the pick may be far from some days; set another for those days in the chat.
 - **Not re-picked** after moves or day edits; the hotel stays where it was.
-- **A hotel named in the chat** is matched by name near the destination (the same check as must-visits), not by category, so a shop or tower with the same words could match. Lemon says the map's name back, so the traveller sees what was found.
-- **The Hotels tab is separate** and doesn't know the itinerary's hotel.
+- **Lemon's pick searches hotels only** (`accommodation.hotel`); a guest house or hostel is used only when the traveller names it.
+- **The cache is in memory** (24 h per name and destination): a backend restart checks again.
+- ~~The Hotels tab is separate~~ — fixed by 079: it shows the trip's hotel card.
 
 ## Travel rows over a meal with no set place (KI-41) — 2026-12-04
 
