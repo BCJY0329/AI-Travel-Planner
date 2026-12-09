@@ -239,6 +239,9 @@ void main() {
       c.toggleSpot(parisSpots.spots[1]);
       c.toggleSpot(parisSpots.spots[0]);
       expect(c.mustVisit.map((m) => m.name), ['Louvre Museum']);
+      // The spots step comes before the brief (DECISIONS 084).
+      expect(c.controlField, 'must_visit');
+      c.confirmSpots();
       await c.confirmTrip();
       expect(api.planned!.mustVisit.single.toJson(), {
         'name': 'Louvre Museum',
@@ -325,7 +328,7 @@ void main() {
       await c.handleUserInput('Japan');
       await pumpEventQueue();
       expect(said(c, 'Japan is a big place!'), isTrue);
-      expect(said(c, 'specific city or area'), isTrue);
+      expect(said(c, 'Which city or area there'), isTrue);
     });
 
     testWidgets('Spot pills toggle a must-visit chip on the brief',
@@ -343,6 +346,11 @@ void main() {
         await tester.tap(find.text('Louvre Museum'));
         await tester.pumpAndSettle();
         expect(c.mustVisit.map((m) => m.name), ['Louvre Museum']);
+        // The brief waits for the spots step (DECISIONS 084).
+        expect(find.text('Must-visit'), findsNothing);
+        await reveal(tester, find.text('Continue with 1 spot'));
+        await tester.tap(find.text('Continue with 1 spot'));
+        await tester.pumpAndSettle();
         expect(find.bySemanticsLabel('Remove Louvre Museum'), findsOneWidget);
         expect(find.text('Must-visit'), findsOneWidget);
         expect(find.text('Pace'), findsOneWidget);
@@ -562,6 +570,7 @@ void main() {
       for (final name in also) {
         c.toggleSpot(parisSpots.spots.firstWhere((s) => s.name == name));
       }
+      c.confirmSpots(); // the spots step (DECISIONS 084)
       return c;
     }
 
@@ -803,7 +812,7 @@ void main() {
       await c.handleUserInput('Paris, we must see Nowhere Cafe');
       expect(said(c, 'Before we go on, I have a question'), isTrue);
       // The brief waits for the answer.
-      expect(said(c, 'Tap any detail below'), isFalse);
+      expect(said(c, 'Tap any detail to change it'), isFalse);
       await c.handleUserInput('Two of us, go ahead and plan it');
       expect(api.planned, isNull);
       expect(c.travelers, 2);
@@ -811,7 +820,7 @@ void main() {
       expect(said(c, 'Would you like to swap Nowhere Cafe'), isTrue);
       await c.handleUserInput('skip it');
       expect(said(c, 'All set! 🎯'), isTrue);
-      expect(said(c, 'Tap any detail below'), isTrue);
+      expect(said(c, 'Tap any detail to change it'), isTrue);
       expect(c.controlField, 'confirm');
       expect(api.planned, isNull);
     });
@@ -832,17 +841,19 @@ void main() {
       c.toggleSpot(parisSpots.spots[1]);
       expect(c.mustVisit.map((m) => m.name), ['Louvre Museum']);
       expect(said(c, "I've added Louvre Museum instead of Nowhere Cafe"), isTrue);
-      expect(c.controlField, 'confirm');
       // The swap buttons are for the swap; the list still comes once, after
-      // the questions, just before the brief.
+      // the questions, as the spots step before the brief (DECISIONS 084).
+      expect(c.controlField, 'must_visit');
+      c.confirmSpots();
+      expect(c.controlField, 'confirm');
       final texts = [for (final m in c.messages) m.text ?? ''];
       final list =
           c.messages.indexWhere((m) => m.type == ChatMessageType.spots);
       expect(c.messages.where((m) => m.type == ChatMessageType.spots),
           hasLength(1));
-      expect(list, greaterThan(texts.indexWhere((t) => t.contains('All set!'))));
+      expect(list, greaterThan(texts.indexWhere((t) => t.contains('instead of'))));
       expect(list,
-          lessThan(texts.indexWhere((t) => t.contains('Tap any detail below'))));
+          lessThan(texts.indexWhere((t) => t.contains('Tap any detail to change it'))));
     });
 
     test('Spots wait for every question, then come right before the brief',
@@ -865,12 +876,16 @@ void main() {
       expect(said(c, 'Next one!'), isTrue);
       expect(listed(), isFalse); // still a question to go
       c.continueWithoutUnfound(); // Ghost Bar
+      expect(listed(), isTrue);
+      expect(said(c, 'Tap any detail to change it'), isFalse);
+      await c.handleUserInput("no, that's all"); // the spots step (084)
       final texts = [for (final m in c.messages) m.text ?? ''];
       final list =
           c.messages.indexWhere((m) => m.type == ChatMessageType.spots);
-      expect(list, greaterThan(texts.indexWhere((t) => t.contains('All set!'))));
       expect(list,
-          lessThan(texts.indexWhere((t) => t.contains('Tap any detail below'))));
+          greaterThan(texts.indexWhere((t) => t.contains('leave Ghost Bar out'))));
+      expect(list,
+          lessThan(texts.indexWhere((t) => t.contains('Tap any detail to change it'))));
     });
 
     test('A first brief with spots ready: the list comes before the brief',
@@ -884,12 +899,16 @@ void main() {
       await pumpEventQueue();
       expect(c.messages.any((m) => m.type == ChatMessageType.spots), isFalse);
       await c.handleUserInput('2 days from Dec 10');
+      // The list is a step of its own now: the brief waits (DECISIONS 084).
+      expect(c.messages.any((m) => m.type == ChatMessageType.spots), isTrue);
+      expect(said(c, 'Tap any detail to change it'), isFalse);
+      await c.handleUserInput('skip');
       final texts = [for (final m in c.messages) m.text ?? ''];
       final list =
           c.messages.indexWhere((m) => m.type == ChatMessageType.spots);
       expect(list, greaterThanOrEqualTo(0));
       expect(list,
-          lessThan(texts.indexWhere((t) => t.contains('Tap any detail below'))));
+          lessThan(texts.indexWhere((t) => t.contains('Tap any detail to change it'))));
     });
 
     test('Swap, a typed name not found asks again; a found one is added',
@@ -962,9 +981,9 @@ void main() {
               m.text?.contains("couldn't find Hanamiya Tea House") == true),
           hasLength(2));
       c.continueWithoutUnfound();
-      // Not queued as a question of its own.
+      // Not queued as a question of its own; on to the spots (084).
       expect(said(c, 'Next one!'), isFalse);
-      expect(c.controlField, 'confirm');
+      expect(c.controlField, 'must_visit');
     });
 
     test('A skipped place named again in a new message is asked again',
@@ -1035,7 +1054,11 @@ void main() {
       await c.handleUserInput('2 days in Paris, plan it');
       expect(api.planned, isNull);
       expect(said(c, 'Planning now!'), isFalse);
-      expect(said(c, 'Let me show you your trip brief first'), isTrue);
+      // The spots step first (DECISIONS 084); none found, so the brief.
+      expect(said(c, 'Just one quick question first'), isTrue);
+      await pumpEventQueue();
+      expect(said(c, 'Tap any detail to change it'), isTrue);
+      expect(api.planned, isNull);
     });
 
     test('Lemon writes dates in words', () async {
@@ -1068,7 +1091,8 @@ void main() {
         await reveal(tester, find.text('Continue without it'));
         await tester.tap(find.text('Continue without it'));
         await tester.pumpAndSettle();
-        expect(c.controlField, 'confirm', reason: 'width $width');
+        // Then the spots step (DECISIONS 084).
+        expect(c.controlField, 'must_visit', reason: 'width $width');
         expect(tester.takeException(), isNull, reason: 'width $width');
         c.dispose();
       }

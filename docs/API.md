@@ -14,7 +14,7 @@ Routes currently have no authentication. JSON field names use snake_case. Reques
 | `GET /weather/forecast` | Required `city: string`, 1–120 characters | `city`, `forecast[]` |
 | `GET /places/attractions` | Required `city`, 1–120 characters; `radius_km: integer = 5`, range 1–20 | `city`, `attractions[]` |
 | `GET /hotels/search` | Required `city`, 1–120 characters; `radius_km: integer = 5`, range 1–20 | `city`, `hotels[]` |
-| `GET /flights/search` | Required `origin`, `destination` (three-letter IATA codes, surrounding spaces allowed), `departure_date` (a real `YYYY-MM-DD` date); `adults: integer = 1`, range 1–9 | `offers[]`, at most ten |
+| `GET /flights/search` | Required `origin`, `destination` (three-letter IATA codes, surrounding spaces allowed), `departure_date` (a real `YYYY-MM-DD` date); `adults: integer = 1`, range 1–9. The same airport for both is a 422 before any Duffel call (DECISIONS 086) | `offers[]`, at most ten |
 | `GET /airports/search` | Required `place: string`, 1–120 characters | `place`, `airports[]`, at most three (added 2026-10-24) |
 | `GET /photos/place` | Required `place: string`, 1–120 characters | `place`, `country_code`, `country`, `source` (`"Pixabay"`), `photos[]`, at most three |
 | `GET /photos/featured` | None | `source` (`"Pixabay"`), `photos[]`, at most ten (editors' choice travel photos, falling back to any travel photo) |

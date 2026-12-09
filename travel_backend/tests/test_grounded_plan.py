@@ -158,6 +158,19 @@ class ContextTests(unittest.TestCase):
         self.assertTrue(poi_lookup.same_place('Sagrada Família', 'Basílica de la Sagrada Família'))
         self.assertTrue(poi_lookup.same_place('Nishiki Market food stalls', 'Nishiki Market'))
 
+    def test_typos_and_joined_words_still_match(self):
+        # DECISIONS 087: "seaife busan aquarium" was turned away.
+        found = 'SEA LIFE Busan Aquarium'
+        self.assertTrue(poi_lookup.same_place('seaife busan aquarium', found))
+        self.assertTrue(poi_lookup.same_place('Sealife Busan Aquarium', found))
+        self.assertTrue(poi_lookup.same_place('sea life busan aquarim', found))
+        self.assertTrue(poi_lookup.same_place('Haedong Yonggungsa', 'Haedong Yonggung Temple'))
+        self.assertTrue(poi_lookup.same_place('Gamcheon Cultre Village', 'Gamcheon Culture Village'))
+        # Still a different place.
+        self.assertFalse(poi_lookup.same_place('Busan Citizens Park', found))
+        self.assertFalse(poi_lookup.same_place('Tokyo Tower', 'Kyoto Tower'))
+        self.assertFalse(poi_lookup.same_place('Seaside Busan Aquarium', found))
+
 
 class PlanTests(OfflineCase):
     async def test_pace_sets_activities_per_day_and_known_places_reach_the_prompt(self):

@@ -42,6 +42,14 @@ Future<LemonChatController> panel(WidgetTester tester,
 }
 
 /// Buttons in the panel that carry an icon.
+/// The only chat buttons with icons (2026-12-08).
+final chromeIcons = <IconData>{
+  Icons.settings_outlined,
+  Icons.close_rounded,
+  Icons.add_photo_alternate_outlined,
+  Icons.arrow_upward_rounded,
+};
+
 Finder iconButtons() => find.descendant(
     of: find.byType(LemonChatPanel),
     matching: find.descendant(
@@ -81,7 +89,7 @@ void main() {
 
     testWidgets('Minimise closes the chat and the dim', (tester) async {
       await openChat(tester, 1440);
-      await tester.tap(find.text('Minimise'));
+      await tester.tap(find.byTooltip('Close assistant'));
       await tester.pumpAndSettle();
       expect(find.byType(LemonChatPanel), findsNothing);
       expect(find.byKey(const ValueKey('chat-scrim')), findsNothing);
@@ -97,9 +105,10 @@ void main() {
     }
   });
 
-  group('Words only', () {
+  group('Words only, but for the four icon buttons', () {
     for (final width in [360.0, 800.0, 1440.0]) {
-      testWidgets('No button in the chat carries an icon at $width px',
+      testWidgets(
+          'Only settings, close, photos and send have icons at $width px',
           (tester) async {
         for (final field in [
           'destination',
@@ -118,9 +127,37 @@ void main() {
               ..startDate = '2026-12-20'
               ..endDate = '2026-12-22';
           });
-          expect(iconButtons(), findsNothing, reason: field);
+          // Some steps hide the typing bar, so check no other icon shows.
+          expect(tester.widgetList<Icon>(iconButtons()).map((i) => i.icon),
+              everyElement(isIn(chromeIcons)),
+              reason: field);
           expect(tester.takeException(), isNull, reason: field);
         }
+      });
+    }
+
+    for (final width in [360.0, 800.0, 1440.0]) {
+      testWidgets('Header: Lemon on the left, icons on the right at $width px',
+          (tester) async {
+        await panel(tester, width: width, field: 'destination');
+        final panelBox = tester.getRect(find.byType(LemonChatPanel));
+        final avatar = tester.getRect(find.byType(LemonAvatarImage).first);
+        final close = tester.getRect(find.byTooltip('Close assistant'));
+        final gear = tester.getRect(find.byTooltip('Chat settings'));
+        expect(avatar.left - panelBox.left, lessThan(40));
+        expect(panelBox.right - close.right, lessThan(24));
+        expect(gear.right, lessThanOrEqualTo(close.left));
+        expect((avatar.center.dy - close.center.dy).abs(), lessThan(4));
+        // A flat lemon-sand header, no gradient (DECISIONS 081, 085).
+        final header = tester
+            .widgetList<Container>(find.ancestor(
+                of: find.byType(LemonAvatarImage).first,
+                matching: find.byType(Container)))
+            .firstWhere((w) => w.color != null);
+        expect(header.color, AppTheme.chatHeader);
+        expect(AppTheme.chatHeader, const Color(0xFFF8E6A0));
+        expect(header.decoration, isNull);
+        expect(tester.takeException(), isNull);
       });
     }
 
@@ -134,8 +171,13 @@ void main() {
           ..hotelChoice = 'lemon';
       });
       final semantics = tester.ensureSemantics();
-      for (final word in ['Settings', 'Minimise', 'Add photos', 'Send']) {
-        expect(find.text(word), findsOneWidget, reason: word);
+      for (final tip in [
+        'Chat settings',
+        'Close assistant',
+        'Add photos (up to ${LemonChatController.maxPhotos})',
+        'Send message',
+      ]) {
+        expect(find.byTooltip(tip), findsOneWidget, reason: tip);
       }
       expect(find.text('Change'), findsWidgets);
       for (final label in [

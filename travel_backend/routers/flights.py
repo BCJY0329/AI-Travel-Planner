@@ -66,6 +66,10 @@ async def search_flights(
     except ValueError:
         raise HTTPException(status_code=422, detail="departure_date must be a real YYYY-MM-DD date")
     key = (origin.strip().upper(), destination.strip().upper(), departure_date, adults)
+    # Duffel refuses a flight to the airport it leaves from (a 422 the app
+    # showed as "Unable to load flights"); answered here without a call.
+    if key[0] == key[1]:
+        raise HTTPException(status_code=422, detail="origin and destination must be different airports")
     return await _offers_cache.get_or_fetch(
         key, lambda: _fetch_offers(key[0], key[1], departure_date, adults))
 

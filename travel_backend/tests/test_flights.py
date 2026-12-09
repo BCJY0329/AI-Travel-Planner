@@ -100,7 +100,9 @@ class FlightSearchTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(flights.httpx, 'AsyncClient', client), TestClient(app) as http:
             for query in ('origin=Kuala%20Lumpur&destination=NRT&departure_date=2026-11-20',
                           'origin=KUL&destination=NRT&departure_date=20-11-2026',
-                          'origin=KUL&destination=NRT&departure_date=2026-02-31'):
+                          'origin=KUL&destination=NRT&departure_date=2026-02-31',
+                          # The same airport both ways (DECISIONS 086).
+                          'origin=KUL&destination=%20kul&departure_date=2026-11-20'):
                 self.assertEqual(http.get('/flights/search?' + query).status_code, 422, query)
             self.assertEqual(calls, [])
             ok = http.get('/flights/search?origin=%20kul%20&destination=nrt&departure_date=2026-11-20')

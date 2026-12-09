@@ -30,6 +30,17 @@ class FlightsView extends StatefulWidget {
   State<FlightsView> createState() => _FlightsViewState();
 }
 
+/// What the Flights page says when a search can't or needn't run
+/// (DECISIONS 086).
+abstract final class FlightsViewNotices {
+  static const sameAirport =
+      'From and To are the same airport. No flight needed!';
+  static const missingCode = 'Enter airport codes for From and To.';
+  static const fromNeeded =
+      "Enter the airport you're flying from, then Find Flights.";
+  static const badSearch = 'Check the airport codes and date, then try again.';
+}
+
 class _FlightsViewState extends State<FlightsView> {
   late final TravelApiService _apiService;
   final _banner = BannerPhoto();
@@ -66,6 +77,10 @@ class _FlightsViewState extends State<FlightsView> {
 
   bool _isLoading = false;
   String? _error;
+  // A search that can't or needn't run (the same airport both ways, a
+  // missing code, a 422): said plainly, without Retry (DECISIONS 086).
+  String? _notice;
+
   int _searchId = 0;
   List<FlightOffer> _offers = [];
   // What the current results were searched for, for the results banner.
@@ -120,6 +135,7 @@ class _FlightsViewState extends State<FlightsView> {
       _adults = trip.travelers.clamp(1, _maxAdults);
       _isLoading = true;
       _error = null;
+      _notice = null;
       _offers = [];
       _tripAirports = [];
       _tripNote = null;
@@ -144,6 +160,19 @@ class _FlightsViewState extends State<FlightsView> {
       return;
     }
     _destCtrl.text = found.first.iataCode;
+    // A trip to the home airport (DECISIONS 086): ask where they fly from
+    // instead of searching the same airport both ways.
+    if (_originCtrl.text.trim().toUpperCase() == found.first.iataCode) {
+      _originCtrl.clear();
+      final city = trip.destination.split(',').first.trim();
+      setState(() {
+        _isLoading = false;
+        _notice = FlightsViewNotices.fromNeeded;
+        _tripNote = 'Where are you flying from? Enter your airport code. '
+            "Already in $city? You won't need a flight.";
+      });
+      return;
+    }
     _search();
   }
 
@@ -156,7 +185,21 @@ class _FlightsViewState extends State<FlightsView> {
 
   Future<void> _search() async {
     final searchId = ++_searchId;
+    final from = _originCtrl.text.trim().toUpperCase();
+    final to = _destCtrl.text.trim().toUpperCase();
+    if (from.isEmpty || to.isEmpty || from == to) {
+      setState(() {
+        _isLoading = false;
+        _error = null;
+        _offers = [];
+        _notice = from.isEmpty || to.isEmpty
+            ? FlightsViewNotices.missingCode
+            : FlightsViewNotices.sameAirport;
+      });
+      return;
+    }
     setState(() {
+      _notice = null;
       _departure = _validDeparture(_today);
       _isLoading = true;
       _error = null;
@@ -178,6 +221,16 @@ class _FlightsViewState extends State<FlightsView> {
       setState(() {
         _offers = results;
         _isLoading = false;
+      });
+    } on TravelApiException catch (e) {
+      if (!mounted || searchId != _searchId) return;
+      setState(() {
+        _isLoading = false;
+        if (e.statusCode == 422) {
+          _notice = FlightsViewNotices.badSearch;
+        } else {
+          _error = 'Unable to load flights. Please try again.';
+        }
       });
     } catch (_) {
       if (!mounted || searchId != _searchId) return;
@@ -513,6 +566,13 @@ class _FlightsViewState extends State<FlightsView> {
       );
 
   Widget _buildResultsSection(BuildContext context) {
+    if (_notice != null) {
+      return _statusCard([
+        const Icon(Icons.flight_rounded, color: AppTheme.primary, size: 32),
+        const SizedBox(height: 10),
+        Text(_notice!, textAlign: TextAlign.center),
+      ]);
+    }
     if (_error != null) {
       return _statusCard([
         const Icon(Icons.cloud_off_rounded, color: AppTheme.primary, size: 32),

@@ -13,7 +13,8 @@ import 'package:travel_planner_frontend/services/travel_api_service.dart';
 import 'package:travel_planner_frontend/models/travel_models.dart';
 import 'package:travel_planner_frontend/widgets/lemon_chat_panel.dart';
 
-import 'lemon_free_mode_test.dart' show QueueLemonApi, free, said, startIso, endIso;
+import 'lemon_free_mode_test.dart'
+    show QueueLemonApi, free, said, startIso, endIso;
 
 const lotte = TripHotel(
     name: 'Lotte Hotel Seoul',
@@ -43,7 +44,8 @@ HotelCheck notAHotel(String name) => const HotelCheck(
         'pick one for you?');
 
 /// Seoul with dates; [hotel] and [choice] as the model read them.
-LemonChatResult seoul({String? hotel, String? choice, String reply = 'Seoul, lovely!'}) =>
+LemonChatResult seoul(
+        {String? hotel, String? choice, String reply = 'Seoul, lovely!'}) =>
     LemonChatResult(
         reply: reply,
         destination: 'Seoul',
@@ -79,7 +81,8 @@ Future<void> toHotelStep(LemonChatController c) async {
 
 void main() {
   group('Free text', () {
-    test('Lemon asks about the hotel after the dates, before spots and the brief',
+    test(
+        'Lemon asks about the hotel after the dates, before spots and the brief',
         () async {
       final api = HotelFirstApi()..replies.add(seoul());
       final c = free(api);
@@ -93,7 +96,8 @@ void main() {
       expect(api.hotelChecks, isEmpty);
     });
 
-    test('A named hotel is checked on the map, then the brief shows and the plan uses it',
+    test(
+        'A named hotel is checked on the map, then the brief shows and the plan uses it',
         () async {
       final api = HotelFirstApi()
         ..hotelAnswer = verified
@@ -131,7 +135,8 @@ void main() {
         await c.handleUserInput('Seoul from Dec 3 for 4 days');
         await c.handleUserInput('Lotte World');
         expect(said(c, 'Would you like to choose another hotel'), isTrue);
-        expect((c.hotelChoice, c.tripHotel, c.nextField), (null, null, 'hotel'));
+        expect(
+            (c.hotelChoice, c.tripHotel, c.nextField), (null, null, 'hotel'));
         await c.confirmTrip();
         expect(api.planned, isNull);
 
@@ -150,7 +155,8 @@ void main() {
     }
 
     test('A hotel that could not be checked is never accepted', () async {
-      final api = HotelFirstApi()..replies.addAll([seoul(), seoul(hotel: 'Lotte Hotel')]);
+      final api = HotelFirstApi()
+        ..replies.addAll([seoul(), seoul(hotel: 'Lotte Hotel')]);
       final c = free(api);
       addTearDown(c.dispose);
       await c.handleUserInput('Seoul from Dec 3 for 4 days');
@@ -166,7 +172,8 @@ void main() {
       await c.handleUserInput('Seoul from Dec 3 for 4 days');
       c.leaveHotelToLemon();
       expect((c.hotelChoice, c.nextField), ('lemon', 'confirm'));
-      expect(said(c, "I'll pick a hotel near the places you want to see"), isTrue);
+      expect(
+          said(c, "I'll pick a hotel near the places you want to see"), isTrue);
     });
 
     test('The brief\'s hotel row checks a typed hotel; a new place clears it',
@@ -184,14 +191,16 @@ void main() {
         ]);
       final c = free(api);
       addTearDown(c.dispose);
-      await c.handleUserInput('Seoul from Dec 3 for 4 days, you pick the hotel');
+      await c
+          .handleUserInput('Seoul from Dec 3 for 4 days, you pick the hotel');
       expect(c.nextField, 'confirm');
       c.editField('hotel');
       expect(c.controlField, 'hotel');
       await c.handleUserInput('Lotte Hotel Seoul');
       expect(api.chats, 1); // checked directly, not sent to the chat
       expect(api.hotelChecks.single.$1, 'Lotte Hotel Seoul');
-      expect((c.hotelChoice, c.editingField, c.nextField), ('own', null, 'confirm'));
+      expect((c.hotelChoice, c.editingField, c.nextField),
+          ('own', null, 'confirm'));
       expect(c.stays.single.hotel.name, 'Lotte Hotel Seoul');
 
       await c.handleUserInput('actually make it Busan');
@@ -203,14 +212,15 @@ void main() {
   group('Guided', () {
     test('The hotel step comes right after the budget', () async {
       final api = HotelFirstApi()
-        ..hotelAnswer =
-            ((name) => name.contains('World') ? notAHotel(name) : verified(name))
+        ..hotelAnswer = ((name) =>
+            name.contains('World') ? notAHotel(name) : verified(name))
         ..replies.add(LemonChatResult(
             reply: 'ok', destination: 'Seoul', destinationStatus: 'verified'));
       final c = guided(api);
       addTearDown(c.dispose);
       await toHotelStep(c);
-      expect((c.nextField, c.controlField, c.showsChatBox), ('hotel', 'hotel', true));
+      expect((c.nextField, c.controlField, c.showsChatBox),
+          ('hotel', 'hotel', true));
 
       await c.handleUserInput('Lotte World');
       expect(said(c, 'not a place to stay'), isTrue);
@@ -229,17 +239,19 @@ void main() {
 
   group('Where the traveller stays', () {
     ItineraryResponse plan(List<TripHotel?> hotels) => ItineraryResponse(
-        destination: 'Seoul, South Korea',
-        providerUsed: 'groq',
-        hotelOptions: const [],
-        days: [
-          for (var i = 0; i < hotels.length; i++)
-            ItineraryDay(
-                day: i + 1,
-                date: startIso,
-                hotel: hotels[i],
-                activities: [ItineraryActivity(time: '09:00', activity: 'Walk')])
-        ]);
+            destination: 'Seoul, South Korea',
+            providerUsed: 'groq',
+            hotelOptions: const [],
+            days: [
+              for (var i = 0; i < hotels.length; i++)
+                ItineraryDay(
+                    day: i + 1,
+                    date: startIso,
+                    hotel: hotels[i],
+                    activities: [
+                      ItineraryActivity(time: '09:00', activity: 'Walk')
+                    ])
+            ]);
 
     const pick = TripHotel(
         name: 'Grand Seoul',
@@ -260,7 +272,8 @@ void main() {
       expect(c.stayNotifier.value.single.hotel.reason, pick.reason);
       expect(c.stayNotifier.value.single.days, isEmpty);
       expect(c.setHotel(lotte, days: const [3]), isNull);
-      expect([for (final s in c.stayNotifier.value) '${s.hotel.name} ${s.days}'],
+      expect(
+          [for (final s in c.stayNotifier.value) '${s.hotel.name} ${s.days}'],
           ['Grand Seoul [1, 2]', 'Lotte Hotel Seoul [3]']);
       expect(c.undoMove(), isTrue);
       expect(c.stayNotifier.value.single.days, isEmpty);
@@ -274,12 +287,10 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         await tester.pumpWidget(MaterialApp(
             home: Scaffold(
-                body: HotelsView(
-                    apiService: _NoHotels(),
-                    stays: const [
-              HotelStay(pick, [1, 2]),
-              HotelStay(lotte, [3]),
-            ]))));
+                body: HotelsView(apiService: _NoHotels(), stays: const [
+          HotelStay(pick, [1, 2]),
+          HotelStay(lotte, [3]),
+        ]))));
         await tester.pumpAndSettle();
         expect(find.text("YOUR TRIP'S HOTEL"), findsOneWidget);
         expect(find.text('Days 1–2'), findsOneWidget);
@@ -294,7 +305,8 @@ void main() {
         expect(tester.takeException(), isNull);
       });
 
-      testWidgets('The hotel step in the chat fits at $width px', (tester) async {
+      testWidgets('The hotel step in the chat fits at $width px',
+          (tester) async {
         tester.view.physicalSize = Size(width, 1000);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.resetPhysicalSize);
@@ -308,12 +320,12 @@ void main() {
                     child: SizedBox(
                         width: width < 500 ? width : 420,
                         height: 900,
-                        child: LemonChatPanel(controller: c, onClose: () {}))))));
+                        child:
+                            LemonChatPanel(controller: c, onClose: () {}))))));
         await c.handleUserInput('Seoul from Dec 3 for 4 days');
         await tester.pumpAndSettle();
         expect(find.text('Let Lemon pick'), findsOneWidget);
-        expect(find.text('Your hotel, like “Lotte Hotel, Myeongdong”'),
-            findsOneWidget);
+        expect(find.text("Your hotel's name and area"), findsOneWidget);
         await tester.tap(find.text('Let Lemon pick'));
         await tester.pumpAndSettle();
         expect(c.hotelChoice, 'lemon');
@@ -321,7 +333,8 @@ void main() {
       });
     }
 
-    testWidgets('The itinerary shows Lemon\'s reason for her pick', (tester) async {
+    testWidgets('The itinerary shows Lemon\'s reason for her pick',
+        (tester) async {
       tester.view.physicalSize = const Size(1440, 3200);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
@@ -345,7 +358,8 @@ void main() {
   test('JSON: reasons, checks, chat fields and the plan request', () {
     final hotel = TripHotel.fromJson(
         {'name': 'Grand', 'lat': 1.0, 'lon': 2.0, 'reason': ' Close by. '})!;
-    expect((hotel.reason, hotel.toJson()['reason']), ('Close by.', 'Close by.'));
+    expect(
+        (hotel.reason, hotel.toJson()['reason']), ('Close by.', 'Close by.'));
     final check = HotelCheck.fromJson({
       'status': 'verified',
       'hotel': {'name': 'Lotte', 'lat': 1, 'lon': 2, 'source': 'user'},
@@ -357,7 +371,9 @@ void main() {
     final result = LemonChatResult.fromJson(
         {'reply': 'ok', 'hotel_name': ' Lotte ', 'hotel_choice': 'own'});
     expect((result.hotelName, result.hotelChoice), ('Lotte', 'own'));
-    expect(LemonChatResult.fromJson({'reply': 'ok', 'hotel_choice': 'x'}).hotelChoice,
+    expect(
+        LemonChatResult.fromJson({'reply': 'ok', 'hotel_choice': 'x'})
+            .hotelChoice,
         isNull);
   });
 }

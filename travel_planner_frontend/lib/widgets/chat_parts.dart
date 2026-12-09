@@ -17,12 +17,18 @@ class RiseIn extends StatefulWidget {
   final bool play;
   final Duration delay;
   final Alignment origin;
+
+  /// A chat bubble's pop (DECISIONS 083): it grows out of [origin] from 70 %
+  /// with a small overshoot, like a message arriving in a chat app, instead
+  /// of the gentle rise.
+  final bool pop;
   const RiseIn(
       {super.key,
       required this.child,
       this.play = true,
       this.delay = Duration.zero,
-      this.origin = Alignment.topLeft});
+      this.origin = Alignment.topLeft,
+      this.pop = false});
   @override
   State<RiseIn> createState() => _RiseInState();
 }
@@ -56,8 +62,24 @@ class _RiseInState extends State<RiseIn> with SingleTickerProviderStateMixin {
     super.dispose();
   }
 
+  // The pop: scale overshoots a little (easeOutBack), opacity is in fast.
+  late final Animation<double> _grow =
+      CurvedAnimation(parent: _c, curve: Curves.easeOutBack);
+  late final Animation<double> _fade =
+      CurvedAnimation(parent: _c, curve: const Interval(0, .45));
+
   @override
-  Widget build(BuildContext context) => AnimatedBuilder(
+  Widget build(BuildContext context) => widget.pop
+      ? AnimatedBuilder(
+          animation: _c,
+          builder: (context, child) => Opacity(
+              opacity: _fade.value,
+              child: Transform.scale(
+                  scale: .7 + .3 * _grow.value,
+                  alignment: widget.origin,
+                  child: child)),
+          child: widget.child)
+      : AnimatedBuilder(
       animation: _t,
       builder: (context, child) => Opacity(
           opacity: _t.value,

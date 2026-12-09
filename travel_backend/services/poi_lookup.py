@@ -115,11 +115,34 @@ def same_place(asked: str, found: str) -> bool:
         return False
     if len(a) >= 4 and len(b) >= 4 and (a in b or b in a):
         return True
+    # Spaces aside: "Sealife Busan Aquarium" ~ "SEA LIFE Busan Aquarium".
+    ca, cb = a.replace(" ", ""), b.replace(" ", "")
+    if len(ca) >= 6 and len(cb) >= 6 and (ca in cb or cb in ca):
+        return True
     words_a = {w for w in a.split() if len(w) >= 3 and w not in _KIND_WORDS}
     words_b = {w for w in b.split() if len(w) >= 3 and w not in _KIND_WORDS}
     if not words_a or not words_b:
         return False
-    return words_a <= words_b
+    # A typed word may carry one slip (two in long words), and may be two of
+    # the found name's words run together (DECISIONS 087): "seaife" ~ "Sea Life".
+    return all(w in words_b or _near_in(w, cb) for w in words_a)
+
+
+def _near_in(word: str, text: str) -> bool:
+    """Is `word` (5+ letters) somewhere in `text`, allowing one typo (two from
+    9 letters)? Approximate substring search (Sellers)."""
+    if len(word) < 5:
+        return False
+    limit = 2 if len(word) >= 9 else 1
+    prev = list(range(len(word) + 1))  # column for an empty text prefix
+    for ch in text:
+        cur = [0]
+        for i, wc in enumerate(word, 1):
+            cur.append(min(prev[i] + 1, cur[i - 1] + 1, prev[i - 1] + (wc != ch)))
+        if cur[-1] <= limit:
+            return True
+        prev = cur
+    return False
 
 
 async def _geocode(params: dict) -> list:

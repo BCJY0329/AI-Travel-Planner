@@ -364,7 +364,7 @@ void main() {
         final picker = FakePicker(2);
         await pumpPanel(tester, c, width: width, picker: picker);
 
-        await tester.tap(find.text('Add photos'));
+        await tester.tap(find.byIcon(Icons.add_photo_alternate_outlined));
         await tester.pumpAndSettle();
         expect(picker.limits, [3]);
         expect(c.pendingPhotos.length, 2);
@@ -373,7 +373,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(c.pendingPhotos.length, 1);
 
-        await tester.tap(find.text('Send'));
+        await tester.tap(find.byTooltip('Send message'));
         await tester.pumpAndSettle();
         expect(api.mediaCalls.single.$1, 1);
 
@@ -432,9 +432,9 @@ void main() {
       final api = MediaApi();
       final c = free(api);
       await pumpPanel(tester, c, picker: FakePicker(1));
-      await tester.tap(find.text('Add photos'));
+      await tester.tap(find.byIcon(Icons.add_photo_alternate_outlined));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Send'));
+      await tester.tap(find.byTooltip('Send message'));
       await tester.pumpAndSettle();
       expect(api.mediaCalls.length, 1);
       expect(find.text('Nothing here.'), findsOneWidget);

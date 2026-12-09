@@ -4,7 +4,25 @@
 
 Reconstructed on 2026-10-08 from current source. The initial task authorized documentation only. Subsequent repairs were separately authorized; unchecked work remains a proposed backlog. KI identifiers refer to `KNOWN_ISSUES.md`. Sections are chronological; items completed by later batches were ticked on 2026-10-17 with a pointer to the batch that did them.
 
-## Open work snapshot — 2026-12-06 (DECISIONS 080 built and committed) — next up: the user's look at the new chat and deeper hotel testing (2026-12-07)
+## Open work snapshot — 2026-12-08 (DECISIONS 085 built) — next up: Duffel flights with the user, then their look at the chat
+
+- [x] **DECISIONS 085 (the user, 2026-12-08):** header `#F8E6A0` with "Your personal travel planner" in Outfit bold; Lemon's pause 3–6 s by length; the chat stops at the top of her newest message; spots 6 at a time with "Show me more" (button or typed); every step message shortened, examples in the text box; the brief in Outfit (no spaced-out dates). Then, at the user's request: one greeting for both modes (the guided wording, a little shorter) and more room between bubbles (14 px / 6 px). Frontend 317 of 317, analyze clean. Not seen in the running app. Uncommitted.
+- [x] **Typed place names and swap-step order (the user, 2026-12-08):** "seaife busan aquarium" was turned away by the exact word match; typos and joined words now match (DECISIONS 087), and "Continue without it" sits above the "type another place" line. Backend 320 of 320, frontend 322 of 322, analyze clean. Not seen in the running app; restart the backend. Uncommitted.
+- [x] **Duffel flights "not loading" (the user, 2026-12-08):** an app fault, not Duffel: a trip to Kuala Lumpur searched KUL → KUL (From defaults to KUL), which Duffel refuses with 422. Fixed as DECISIONS 086 (ask where from, "No flight needed!", a plain 422 message, a backend check). Frontend 322 of 322, backend 319 of 319, analyze clean. Not seen in the running app; restart the backend for its check. Uncommitted.
+- [ ] Then the 081–084 look below.
+
+## Earlier — Open work snapshot — 2026-12-08 (DECISIONS 081 to 084 built) — next up: the user looks at the chat again, then deeper hotel testing
+
+- [x] **The user saw 080 in the app (2026-12-08)** and asked for the gear, add-photos and send icons back, Minimise as before 080 (the close ✕), a quieter wallpaper (mockup https://claude.ai/artifact/NNHFDZWqMHGs7hf7PCsRRT, option B chosen) and the placeholder "Type something for Lemon" in a softer grey. Built as DECISIONS 081, then the header split left and right again, made bigger and given back its flat sorbet colour at the user's request: frontend 282 of 282, analyze clean. Not seen in the running app; web build not run. Uncommitted.
+- [x] **DECISIONS 082 (the user, 2026-12-08):** place names typed in lower case get capitals ("Kuala Lumpur, Malaysia"); no "finding spots" dots in free text (they load in the background); Lemon's messages in a row come one at a time behind her typing dots (0.7–1.5 s). Frontend 288 of 288, analyze clean. Not seen in the running app. Uncommitted.
+- [x] **DECISIONS 083 (the user, 2026-12-08):** chat bubbles pop in from their tail corner; a red unread count on Lemon's button after minimising, once she's done; her halo lemon yellow with a wider pulse. Frontend 293 of 293, analyze clean. Not seen in the running app. Uncommitted.
+- [x] **DECISIONS 084 (the user, 2026-12-08):** in free text the popular spots are their own step after the hotel; Lemon asks until the traveller says no, typed spots split at commas, and the brief's must-visit Change scrolls back to the spots list (Back to brief). Frontend 304 of 304, analyze clean. Not seen in the running app. Uncommitted.
+- [ ] **The user's look in the running app:** hot-restart; the spots step (type a few spots with commas, then "no"), Change on the brief's must-visit row; the bubble pop, minimise while Lemon is answering and watch for the badge, the yellow halo, a lower-case destination, a turn with several Lemon messages, and the header icons, the photo and send icons, the lemon-sand wallpaper, the placeholder.
+- [ ] **Deeper hotel testing** (the checks in the 2026-12-06 snapshots below), and A, B and C from 2026-12-04.
+- [ ] Then D (map), KI-41 meals, phase 3 leftovers, phase 4.
+- [ ] Commit only when the user asks (last commit `ff3af7c`).
+
+## Earlier — Open work snapshot — 2026-12-06 (DECISIONS 080 built and committed) — next up: the user's look at the new chat and deeper hotel testing (2026-12-07)
 
 - [x] **Lemon.ai chat restyle (DECISIONS 080)** after a mockup round (the first was "too vibecoded"; the user picked bold bubble words and word-only buttons; mockup https://claude.ai/artifact/4oPb7zV8eZHU2R6zBhkKCh) and "go ahead": dimmed page on wide screens, flat lemon-sand and sky-blue bubbles, travel wallpaper, thin progress bar, word-only buttons. Frontend 279 of 279, backend 319 of 319, analyze clean, web build passes. Not seen in the running app.
 - [x] **Committed at the user's request** ("commit everything urself"): DECISIONS 079 and 080 with the docs, on branch `lemon-hotel-first-and-chat-restyle` (074–078 were already in `d4346d8`).

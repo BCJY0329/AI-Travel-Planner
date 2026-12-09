@@ -133,13 +133,14 @@ Future<void> pumpPanel(WidgetTester tester, LemonChatController c,
 }
 
 void main() {
-  test('Free text is the default mode and greets with an example', () {
+  test('Free text is the default mode, with the one greeting', () {
     final c = LemonChatController(
         api: QueueLemonApi(), settings: MemoryChatSettingsStore());
     addTearDown(c.dispose);
     c.startIfNeeded();
     expect(c.mode, ChatMode.free);
-    expect(said(c, 'in your own words'), isTrue);
+    // One greeting for both modes (DECISIONS 085).
+    expect(c.messages.single.text, LemonChatController.greeting);
     expect(c.showsChatBox, isTrue);
   });
 
@@ -315,6 +316,9 @@ void main() {
     expect(api.chats, 1);
     expect(c.destination, 'Paris, France');
     expect(c.destinationOptions, isEmpty);
+    // The spots step while Lemon looks; none found, so the brief (084).
+    expect(c.nextField, 'must_visit');
+    await pumpEventQueue();
     expect(c.nextField, 'confirm');
   });
 
@@ -339,7 +343,7 @@ void main() {
     final c = free(QueueLemonApi(), store);
     addTearDown(c.dispose);
     await pumpPanel(tester, c);
-    await tester.tap(find.text('Settings'));
+    await tester.tap(find.byTooltip('Chat settings'));
     await tester.pumpAndSettle();
     expect(find.text('CHAT MODE'), findsOneWidget);
     await tester

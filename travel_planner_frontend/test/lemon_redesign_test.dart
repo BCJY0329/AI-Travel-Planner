@@ -369,7 +369,7 @@ void main() {
                 child: LemonChatPanel(controller: c, onClose: () {}))));
     await tester.pumpWidget(panel());
     await tester.enterText(find.byType(TextField), 'Kyoto');
-    await tester.tap(find.text('Send'));
+    await tester.tap(find.byTooltip('Send message'));
     await tester.pump();
     await tester.enterText(find.byType(TextField), 'Keep this draft');
     await tester.testTextInput.receiveAction(TextInputAction.done);

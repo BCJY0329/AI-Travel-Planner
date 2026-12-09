@@ -288,8 +288,7 @@ void main() {
     expect((text.style!.color, text.style!.fontWeight),
         (AppTheme.lemonBubbleInk, FontWeight.w600));
     final mine = bubbleOf('Kyoto');
-    expect((mine.color, mine.gradient),
-        (AppTheme.travellerBubbleFill, null));
+    expect((mine.color, mine.gradient), (AppTheme.travellerBubbleFill, null));
     final kyoto = tester.widget<Text>(find.text('Kyoto'));
     expect((kyoto.style!.color, kyoto.style!.fontWeight),
         (AppTheme.travellerBubbleInk, FontWeight.w600));
@@ -396,7 +395,8 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Chat header: Lemon.ai, word buttons, thin progress (080)',
+  testWidgets(
+      'Chat header: Lemon.ai, gear and close icons, thin progress (080)',
       (tester) async {
     final c = LemonChatController(mode: ChatMode.guided, api: FakeLemonApi())
       ..nextField = 'budget_level';
@@ -408,14 +408,19 @@ void main() {
                 width: 420,
                 child: LemonChatPanel(controller: c, onClose: () {})))));
     expect(find.text('Lemon.ai'), findsOneWidget);
-    expect(find.text('Travel planner'), findsOneWidget);
-    expect(find.text('Settings'), findsOneWidget);
-    expect(find.text('Minimise'), findsOneWidget);
+    expect(find.text('Your personal travel planner'), findsOneWidget);
+    final tagline =
+        tester.widget<Text>(find.text('Your personal travel planner'));
+    expect(tagline.style?.fontFamily, AppTheme.buttonFont);
+    expect(tagline.style?.fontWeight, FontWeight.w700);
+    expect(find.byTooltip('Chat settings'), findsOneWidget);
+    expect(find.byTooltip('Close assistant'), findsOneWidget);
     // Guided steps: Where, When, Who, Budget, Hotel, Loves, Pace, Spots, Brief.
     expect(find.text('Step 4 of 9 · Budget'), findsOneWidget);
     expect(find.bySemanticsLabel('Step 4 of 9: Budget'), findsOneWidget);
-    // Words only in the header: no icon buttons.
-    expect(find.byType(IconButton), findsNothing);
+    // The header's two icon buttons are back (2026-12-08).
+    expect(find.byIcon(Icons.settings_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.close_rounded), findsOneWidget);
     semantics.dispose();
   });
 

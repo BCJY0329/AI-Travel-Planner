@@ -101,18 +101,33 @@ class LemonChatController extends ChangeNotifier {
   String spotsStatus = 'idle';
   int _spotsToken = 0;
   bool _spotsOffered = false;
+
+  /// Lemon shows the spots a few at a time (DECISIONS 085): this many are in
+  /// her messages so far; "Show me more" sends the next [spotBatch].
+  int _spotsShown = 0;
+  static const spotBatch = 6;
+
+  /// Spots found but not yet in any of Lemon's messages.
+  bool get hasMoreSpots =>
+      _spotsOffered && spotsStatus == 'ready' && _spotsShown < spots.length;
   bool _spotsAnswered = false;
 
   /// The traveller left the spots to Lemon ("surprise me"): she stops
   /// recommending and picks on her own, also for a new destination.
   bool spotsToLemon = false;
 
-  /// True while the spots for the current place are still loading and Lemon
-  /// has said she would show them.
+  /// True while the traveller is waiting on the spots: the must-visit step.
+  /// Before it they load quietly while Lemon asks other things, so no typing
+  /// dots (DECISIONS 082, 084).
   bool get findingSpots =>
       spotsStatus == 'loading' &&
       phase == ChatPhase.chatting &&
-      (isFree ? !_spotsOffered && !spotsToLemon : nextField == 'must_visit');
+      nextField == 'must_visit' &&
+      editingField == null;
+
+  /// The names typed on the free-text spots step, split at commas, while
+  /// Lemon checks them (DECISIONS 084).
+  List<String>? _typedSpots;
 
   // --- The hotel before planning (DECISIONS 079) ---
 
@@ -167,10 +182,38 @@ class LemonChatController extends ChangeNotifier {
   /// What the brief shows and the plan uses: the exact place when known.
   String? get placeName => destinationLabel ?? destination;
 
+  /// A place typed all in lower case gets capital letters ("kuala lumpur,
+  /// malaysia" → "Kuala Lumpur, Malaysia"); one with any capital is kept as
+  /// written (DECISIONS 082).
+  static String tidyPlace(String place) {
+    if (place != place.toLowerCase()) return place;
+    const small = {
+      'of',
+      'de',
+      'del',
+      'la',
+      'le',
+      'the',
+      'and',
+      'da',
+      'do',
+      'van',
+      'von'
+    };
+    var first = true;
+    return place.replaceAllMapped(RegExp(r"[^\s,\-/()]+"), (m) {
+      final word = m[0]!;
+      final keep = !first && small.contains(word);
+      first = false;
+      return keep ? word : word[0].toUpperCase() + word.substring(1);
+    });
+  }
+
   void _setPlace(String place, LemonChatResult? result, {String? label}) {
     final beforeLabel = destinationLabel, beforeName = destination;
-    destination = place;
-    destinationLabel = label ?? result?.destinationLabel;
+    destination = tidyPlace(place);
+    final newLabel = label ?? result?.destinationLabel;
+    destinationLabel = newLabel == null ? null : tidyPlace(newLabel);
     destinationAlternatives = List.of(result?.destinationAlternatives ?? []);
     destinationOptions = [];
     // A turn whose place check was unavailable has no label: that is the same
@@ -201,6 +244,7 @@ class LemonChatController extends ChangeNotifier {
     spots = [];
     spotsStatus = 'idle';
     _spotsOffered = false;
+    _spotsShown = 0;
     _spotsAnswered = false;
     _spotsToken++;
     if (load && placeName != null) _loadSpots();
@@ -220,15 +264,13 @@ class LemonChatController extends ChangeNotifier {
         : result.status;
     if (spotsToLemon && spotsStatus == 'ready' && phase == ChatPhase.chatting) {
       _usePicks(result);
+    } else if (!_busy && _noSpotsOnStep) {
+      _leaveEmptySpotsStep();
     } else {
       _offerSpots();
     }
     _changed();
   }
-
-  static const _spotsHint =
-      'Tap any you\'d love to visit and I\'ll add them to your trip brief, '
-      'or say “surprise me” and I\'ll pick for you! ✨';
 
   /// Lemon recommends spots once per destination (free mode), or at the
   /// must-visit step (guided), until the traveller leaves them to her.
@@ -239,37 +281,103 @@ class LemonChatController extends ChangeNotifier {
     if (!isFree && nextField != 'must_visit') return;
     // Never in the middle of a turn, a question or a plan about to start
     // (DECISIONS 071): spots that arrive late wait until the turn is done.
-    if ((_busy && !beforeBrief) || unfoundPlace != null || _confirmTyped) return;
+    if ((_busy && !beforeBrief) || unfoundPlace != null || _confirmTyped) {
+      return;
+    }
     if (_unfoundQueue.isNotEmpty) return;
-    // Free text: the list waits while Lemon still asks for the destination
-    // or dates; "too broad" is itself the question, so it goes at once.
-    if (isFree && nextField != 'confirm' && spotsStatus != 'too_broad') return;
+    // Free text: the list waits for the spots step, after the hotel
+    // (DECISIONS 084); "too broad" is itself the question, so it goes at
+    // once. Right before the brief, Lemon says if she found none.
+    if (isFree &&
+        nextField != 'must_visit' &&
+        spotsStatus != 'too_broad' &&
+        !(beforeBrief && !_spotsAnswered)) {
+      return;
+    }
     if (spotsStatus == 'loading' || spotsStatus == 'idle') return;
     _spotsOffered = true;
     final place = placeName ?? 'there';
     switch (spotsStatus) {
       case 'ready':
-        final text = 'Here are some popular spots in $place! 📍 $_spotsHint';
-        messages.add(ChatMessage.spotList(text, spots));
-        _history.add(ChatTurn(role: 'assistant', content: text));
-        _changed();
+        // Short, with the example in the text box instead (DECISIONS 085).
+        _spotsShown = 0;
+        _sendSpotBatch(isFree
+            ? 'Here are some popular spots in $place! 📍 Tap any you like, '
+                'or type names with a comma between each.'
+            : 'Here are some popular spots in $place! 📍 Tap any you like.');
       case 'too_broad':
-        _bot('$place is a big place! 🌍 It\'s a bit too broad for me to find '
-            'popular spots. Could you tell me a specific city or area there '
-            'you\'d like to visit? ✨');
+        _bot('$place is a big place! 🌍 Which city or area there would you '
+            'like to visit?');
       case 'none':
-        _bot("I couldn't find popular spots for $place just now. 🗺️ "
-            "If there's somewhere you'd love to visit, just tell me!");
+        _bot("I couldn't find popular spots for $place. 🗺️ Just tell me any "
+            "place you'd love to visit!");
       default:
-        _bot("I couldn't load popular spots right now. 🧭 "
-            "If there's somewhere you'd love to visit, just type it!");
+        _bot("I couldn't load popular spots right now. 🧭 Just type any place "
+            "you'd love to visit!");
     }
   }
+
+  /// Lemon's next [spotBatch] spots as a message of their own.
+  void _sendSpotBatch(String text) {
+    final batch = spots.skip(_spotsShown).take(spotBatch).toList();
+    _spotsShown += batch.length;
+    messages.add(ChatMessage.spotList(text, batch));
+    _history.add(ChatTurn(
+        role: 'assistant',
+        content: '$text ${batch.map((s) => s.name).join(', ')}'));
+    _changed();
+  }
+
+  /// "Show me more" (DECISIONS 085): only spots Lemon hasn't shown yet.
+  void moreSpots() {
+    if (_busy || phase != ChatPhase.chatting || !_spotsOffered) return;
+    _echo('Show me more');
+    _sayMoreSpots();
+  }
+
+  void _sayMoreSpots() {
+    if (!hasMoreSpots) {
+      _bot("That's all the popular spots I found! 📍");
+      return;
+    }
+    final last = spots.length - _spotsShown <= spotBatch;
+    _sendSpotBatch(
+        last ? 'Here are the last few I found! 📍' : 'Here are a few more! 📍');
+  }
+
+  /// The text box placeholder: the step's example, so Lemon's messages can
+  /// stay short (DECISIONS 085).
+  String get inputHint {
+    const plain = 'Type something for Lemon';
+    if (phase != ChatPhase.chatting) return plain;
+    final step = editingField ?? nextField;
+    if (step == 'hotel') return "Your hotel's name and area";
+    if (!isFree) return step == 'destination' ? 'e.g. Kyoto' : plain;
+    switch (step) {
+      case 'destination':
+        return 'e.g. 5 days in Kyoto from Dec 3, two of us';
+      case 'dates':
+        return 'e.g. 3 to 7 March';
+      case 'must_visit' when _spotsShown >= 2 && spots.length >= 2:
+        return 'e.g. ${spots[0].name}, ${spots[1].name}';
+      case 'must_visit':
+        return 'Place names, with a comma between each';
+    }
+    return plain;
+  }
+
+  /// "Show me more", "more spots", "any more?" typed after a spots list.
+  static final moreSpotsWords = RegExp(
+      r"^\W*((please\s+)?(show|give|tell)\s+(me\s+)?(some\s+)?more|"
+      r"(any|some)?\s*more(\s+(spots|places|options|ideas|please))?|"
+      r"what else)(\W+(please|lemon))*\W*$",
+      caseSensitive: false);
 
   /// Tap a spot button: add it to the must-visits, or take it off again.
   void toggleSpot(PopularSpot spot) {
     if (_busy || phase != ChatPhase.chatting) return;
-    final index = mustVisit.indexWhere((m) => m.sameAs(spot.name, spot.placeId));
+    final index =
+        mustVisit.indexWhere((m) => m.sameAs(spot.name, spot.placeId));
     if (index >= 0) {
       _removedMustVisit.add(mustVisit.removeAt(index).name.toLowerCase());
     } else if (mustVisit.length >= maxMustVisit) {
@@ -306,9 +414,9 @@ class LemonChatController extends ChangeNotifier {
     if (_busy || phase != ChatPhase.chatting) return;
     _echo('Surprise me');
     await _surprise();
-    if (!isFree && nextField == 'must_visit') {
+    if (nextField == 'must_visit') {
       _spotsAnswered = true;
-      _advance();
+      isFree ? _toBrief() : _advance();
     }
   }
 
@@ -325,12 +433,15 @@ class LemonChatController extends ChangeNotifier {
       return;
     }
     if (spotsStatus == 'loading') {
-      _bot("Leave it to me! 🍋 I'll pick a few spots as soon as I've found them.");
+      _bot(
+          "Leave it to me! 🍋 I'll pick a few spots as soon as I've found them.");
       return;
     }
     final result = await _api.getPopularSpots(place, interests: interests);
     if (_disposed || place != placeName) return;
-    if (result.status == 'ready' && result.spots.isNotEmpty) spots = result.spots;
+    if (result.status == 'ready' && result.spots.isNotEmpty) {
+      spots = result.spots;
+    }
     _usePicks(result);
   }
 
@@ -363,14 +474,139 @@ class LemonChatController extends ChangeNotifier {
       ? items.join()
       : '${items.sublist(0, items.length - 1).join(', ')} and ${items.last}';
 
-  /// Guided must-visit step: go on with the spots picked so far (or none).
+  /// The must-visit step: go on with the spots picked so far (or none).
   void confirmSpots() {
     if (_busy || nextField != 'must_visit') return;
     _spotsAnswered = true;
     _user(mustVisit.isEmpty
         ? 'No must-visit spots'
         : 'Must-visit: ${mustVisit.map((m) => m.name).join(', ')}');
-    _advance();
+    isFree ? _toBrief() : _advance();
+  }
+
+  // --- The free-text spots step (DECISIONS 084) ---
+
+  static const moreSpotsQuestion =
+      'Any other spots, or shall we see your trip brief? 📍';
+
+  /// "No", "skip", "that's all": the spots step is done.
+  static final spotsDone = RegExp(
+      r"^\W*(no|nope|nah|none|nothing( else)?|no more( spots)?|not really|"
+      r"skip( it| this| ahead| for now)?|done|next|continue|go ahead|"
+      r"all good|i[’']?m (good|done|fine)|that[’']?s (all|it|everything)|"
+      r"that[’']?ll do|show (me )?(the |my )?(trip )?brief)"
+      r"(\W+(thanks|thank you|for now|please|lemon|that[’']?s (all|it)))*\W*$",
+      caseSensitive: false);
+
+  static final _spotsToLemonWords = RegExp(
+      r"\b(surprise me|you (pick|choose|decide)|up to you|"
+      r"whatever you (recommend|suggest|think))\b",
+      caseSensitive: false);
+
+  // Words that make a message more than a list of places: it goes to the
+  // chat as written.
+  static final _tripWords = RegExp(
+      r"\d|\b(days?|nights?|weeks?|people|persons?|travell?ers?|budget|cheap|"
+      r"luxury|hotel|staying|dates?|until|instead|change|actually|pace|"
+      r"relaxed|packed|interests?|guided|switch|plan|trip|itinerary|remove|"
+      r"delete|don[’']?t|not|without)\b",
+      caseSensitive: false);
+
+  /// "batu caves, KLCC, Muzium Negara" → ["Batu Caves", "KLCC", "Muzium
+  /// Negara"]; null when the message is about something else.
+  static List<String>? spotNames(String text) {
+    if (_tripWords.hasMatch(text)) return null;
+    final names = <String>[];
+    for (final part in text.split(RegExp(r'[,;\n]+'))) {
+      final name = part
+          .trim()
+          .replaceFirst(RegExp(r'^(and|&|also)\s+', caseSensitive: false), '')
+          .replaceAll(RegExp(r'[.!?]+$'), '')
+          .trim();
+      if (name.isEmpty || name.length > 120) continue;
+      final tidy = tidyPlace(name);
+      if (!names.any((n) => n.toLowerCase() == tidy.toLowerCase())) {
+        names.add(tidy);
+      }
+    }
+    return names.isEmpty ? null : names.take(maxMustVisit).toList();
+  }
+
+  /// On the free-text spots step with no spots to show after all.
+  bool get _noSpotsOnStep =>
+      isFree &&
+      phase == ChatPhase.chatting &&
+      nextField == 'must_visit' &&
+      editingField == null &&
+      // A question about a place comes first; the brief follows its answer.
+      unfoundPlace == null &&
+      _unfoundQueue.isEmpty &&
+      !const ['idle', 'loading', 'ready'].contains(spotsStatus);
+
+  /// Lemon was finding spots on the spots step and found none: she says so,
+  /// then shows the brief (DECISIONS 084).
+  void _leaveEmptySpotsStep() {
+    _offerSpots(beforeBrief: true);
+    _spotsAnswered = true;
+    _toBrief();
+  }
+
+  /// Lemon reaches the spots step: the list, or "let me find some".
+  void _askSpots() {
+    if (spotsStatus == 'idle') _loadSpots();
+    if (_spotsOffered) {
+      _bot('Any other places you\'d love to see? 📍 Type them, or say no.');
+    } else if (spotsStatus == 'loading') {
+      _bot('Any places you\'d love to see in ${placeName ?? 'there'}? 📍 '
+          'Let me find some popular ones…');
+    } else {
+      _offerSpots(beforeBrief: true);
+    }
+  }
+
+  /// The spots step is done, or skipped: the brief (or what is still
+  /// missing).
+  void _toBrief() {
+    final before = nextField;
+    nextField = _freeNext();
+    if (nextField == 'confirm') {
+      if (before != 'confirm') _announceBrief();
+    } else if (nextField == 'must_visit') {
+      _askSpots();
+    } else if (nextField != null) {
+      _bot(_freeAsks[nextField]!);
+    }
+    _changed();
+  }
+
+  /// Typed on the spots step: "no", "surprise me" or places.
+  Future<bool> _spotsStepInput(String text) async {
+    if (spotsDone.hasMatch(text)) {
+      _echo(text);
+      _spotsAnswered = true;
+      _toBrief();
+      return true;
+    }
+    if (_spotsToLemonWords.hasMatch(text)) {
+      _echo(text);
+      await _surprise();
+      if (_disposed) return true;
+      _spotsAnswered = true;
+      _toBrief();
+      return true;
+    }
+    final names = spotNames(text);
+    if (names == null) return false;
+    // Shown as typed; Lemon reads a list she can't miss, each name checked
+    // on the map like any must-visit.
+    _userSpoke = true;
+    messages.add(ChatMessage.text(ChatSender.user, text));
+    _history.add(
+        ChatTurn(role: 'user', content: 'We must visit ${names.join(', ')}.'));
+    draft = '';
+    _typedSpots = names;
+    await _sendToLemon();
+    return true;
   }
 
   void setPace(String value) {
@@ -414,6 +650,8 @@ class LemonChatController extends ChangeNotifier {
     if (nextField == 'confirm' || nextField == null) return nextField;
     // The hotel question (DECISIONS 079): typed in the chat, or "Lemon picks".
     if (nextField == 'hotel') return 'hotel';
+    // The spots step (DECISIONS 084): typed, or the buttons under it.
+    if (nextField == 'must_visit') return 'must_visit';
     return 'chat';
   }
 
@@ -507,21 +745,17 @@ class LemonChatController extends ChangeNotifier {
     draft = '';
   }
 
-  static const _freeGreeting =
-      "Hi, I'm Lemon! 🍋 Your helpful travel planning assistant! "
-      'Tell me about your trip in your own words, and I will fill in the details. '
-      'For example: “5 days in Kyoto from Dec 3, two of us, we love food.” ✈️';
+  // One warm start-up greeting in both modes, a little shorter than before
+  // (DECISIONS 085).
+  static const greeting =
+      "Hi, I'm Lemon! 🍋 Your helpful travel planning assistant! Together, "
+      "we'll plan the greatest adventure. Where are we thinking of going "
+      'today? ✈️';
 
   void startIfNeeded() {
     if (_greeted) return;
     _greeted = true;
-    if (isFree) {
-      _bot(_freeGreeting);
-    } else {
-      _bot("Hi, I'm Lemon! 🍋 Your helpful travel planning assistant! "
-          "Together, we will put together the greatest adventure plan! "
-          "Now tell me: Where are we thinking of going today? The sky's the limit! ✈️");
-    }
+    _bot(greeting);
   }
 
   Future<void> _loadSavedMode() async {
@@ -574,11 +808,11 @@ class LemonChatController extends ChangeNotifier {
       _advance();
     } else {
       _bot(
-          'Switched to free text! ✨ Tell me anything about the trip in your own words, '
-          'and I will update the details.');
+          'Switched to free text! ✨ Tell me anything about the trip in your own words.');
       nextField = _freeNext();
       if (nextField == 'confirm') _announceBrief();
       if (nextField == 'hotel') _bot(hotelQuestion);
+      if (nextField == 'must_visit') _askSpots();
       _changed();
     }
   }
@@ -601,6 +835,15 @@ class LemonChatController extends ChangeNotifier {
     if (destination == null) return 'destination';
     if (startDate == null || endDate == null) return 'dates';
     if (hotelChoice == null) return 'hotel';
+    // The spots are their own step before the brief (DECISIONS 084): Lemon
+    // asks until the traveller says no. Skipped when there are none to show,
+    // when Lemon picks them, and once the brief has been shown.
+    if (!_spotsAnswered &&
+        !spotsToLemon &&
+        nextField != 'confirm' &&
+        const ['idle', 'loading', 'ready'].contains(spotsStatus)) {
+      return 'must_visit';
+    }
     return 'confirm';
   }
 
@@ -610,8 +853,7 @@ class LemonChatController extends ChangeNotifier {
 
   static const _freeAsks = {
     'destination': 'Where would you like to go? 🌍',
-    'dates':
-        'When are you going? 🗓️ Tell me the dates, like “Dec 3 to Dec 7” or “Dec 3 for 5 days”.',
+    'dates': 'When are you going? 🗓️',
     'hotel': hotelQuestion,
   };
 
@@ -626,6 +868,8 @@ class LemonChatController extends ChangeNotifier {
             : 'Got it! 🎯');
         _offerSpots(beforeBrief: true); // waited for the dates
         if (before != 'confirm') _announceBrief();
+      } else if (nextField == 'must_visit') {
+        if (before != 'must_visit') _askSpots();
       } else {
         _bot(_freeAsks[nextField]!);
       }
@@ -635,24 +879,17 @@ class LemonChatController extends ChangeNotifier {
     nextField = _next();
     final prompts = {
       'destination': 'Which city or region would you like to visit? 🌍',
-      'dates':
-          'Time to put this adventure on the calendar! Pick your arrival and departure dates below. 🗓️',
-      'travelers':
-          'Solo adventure or bringing your favorite people? How many travelers should I plan for? 🎒',
-      'budget_level':
-          'How much are we looking to spend for this adventure? Budget-friendly? A little more for comfort? or a crazyyy splurge? 💛',
-      'interests':
-          'Now for the fun part: what makes a trip feel like you? Pick your favorites, add your own, or let me surprise you! ✨',
-      'pace':
-          'How full should each day be? Take it slow, keep it balanced, or pack in as much as we can! 🧭',
-      'hotel':
-          "Have you booked a hotel yet? 🏨 Type its name below and I'll check it on the map, "
-              'or let me pick one near the places you want to see!',
+      'dates': 'When are you going? 🗓️ Pick your dates below.',
+      'travelers': 'How many travelers should I plan for? 🎒',
+      'budget_level': 'What budget are we planning for? 💛',
+      'interests': 'What do you love doing on a trip? Pick a few! ✨',
+      'pace': 'How full should each day be? 🧭',
+      'hotel': 'Have you booked a hotel yet? 🏨 Type its name, or let me pick.',
       'must_visit': spotsStatus == 'loading'
-          ? 'Any places you simply have to see? 📍 Let me find some popular spots for you…'
-          : 'Any places you simply have to see? 📍',
+          ? 'Any places you have to see? 📍 Let me find some popular ones…'
+          : 'Any places you have to see? 📍',
       'confirm':
-          'Your adventure plan is coming together well! Give this trip brief a quick look, then I can turn it into a day-by-day plan! 🎯',
+          "Here's your trip brief! 🎯 Have a look, then I'll plan it day by day.",
     };
     _bot(prompts[nextField]!);
     if (nextField == 'must_visit') {
@@ -680,7 +917,7 @@ class LemonChatController extends ChangeNotifier {
     ];
     final buffer = StringBuffer();
     if (guessed.isNotEmpty) {
-      buffer.write('I assumed ${join(guessed)} from what you said. ');
+      buffer.write('I assumed ${join(guessed)}. ');
     }
     if (left.isEmpty) {
       buffer.write('Here is your trip brief! 🎯 ');
@@ -688,8 +925,7 @@ class LemonChatController extends ChangeNotifier {
       buffer.write("You didn't mention ${join([for (final l in left) l.$1])}, "
           "so I'll go with ${join([for (final l in left) l.$2])}. 🎯 ");
     }
-    buffer.write('Tap any detail below to change it, or just tell me. '
-        'When it looks right, generate your itinerary!');
+    buffer.write('Tap any detail to change it.');
     _bot(buffer.toString());
   }
 
@@ -724,6 +960,8 @@ class LemonChatController extends ChangeNotifier {
           'confirm' => 'Your trip brief is ready to review below.',
           'dates' => 'When are you going? Tell me your travel dates.',
           'hotel' => 'Tell me your hotel, or let me pick one.',
+          'must_visit' =>
+            'Tap or type any spots you\'d love to visit, or say no to see your trip brief.',
           null => 'Your itinerary is ready to explore.',
           _ => 'Tell me about your trip in your own words.',
         }
@@ -803,6 +1041,18 @@ class LemonChatController extends ChangeNotifier {
       _bot('${greetings[_greetingIndex++ % greetings.length]} $_stepReminder');
       return;
     }
+    // "Show me more" on the spots step: the next few spots (DECISIONS 085).
+    if (phase == ChatPhase.chatting &&
+        isFree &&
+        _spotsOffered &&
+        spotsStatus == 'ready' &&
+        unfoundPlace == null &&
+        (nextField == 'must_visit' || editingField == 'must_visit') &&
+        moreSpotsWords.hasMatch(text)) {
+      _echo(text);
+      _sayMoreSpots();
+      return;
+    }
     if (heldPlan != null) {
       _echo(text);
       if (_yes.hasMatch(text)) {
@@ -870,6 +1120,12 @@ class LemonChatController extends ChangeNotifier {
         _bot("Oops, I didn't catch that! 🍋 $_stepReminder");
         return;
       }
+      if (nextField == 'must_visit' &&
+          editingField == null &&
+          unfoundPlace == null &&
+          await _spotsStepInput(text)) {
+        return;
+      }
       _user(text);
       draft = '';
       await _sendToLemon();
@@ -919,8 +1175,19 @@ class LemonChatController extends ChangeNotifier {
   static final _linkRe =
       RegExp(r"""(?:https?://|www\.)[^\s<>"']+""", caseSensitive: false);
   static const _shorteners = {
-    'bit.ly', 't.co', 'tinyurl.com', 'goo.gl', 'ow.ly', 'is.gd', 'buff.ly',
-    'rebrand.ly', 'cutt.ly', 'shorturl.at', 'rb.gy', 'tiny.cc', 'lnkd.in'
+    'bit.ly',
+    't.co',
+    'tinyurl.com',
+    'goo.gl',
+    'ow.ly',
+    'is.gd',
+    'buff.ly',
+    'rebrand.ly',
+    'cutt.ly',
+    'shorturl.at',
+    'rb.gy',
+    'tiny.cc',
+    'lnkd.in'
   };
 
   static String _cleanLink(String url) {
@@ -932,7 +1199,9 @@ class LemonChatController extends ChangeNotifier {
 
   static bool _readable(String url) {
     final host = (Uri.tryParse(url)?.host ?? '').toLowerCase();
-    if (host.isEmpty || !host.contains('.') || host == 'localhost') return false;
+    if (host.isEmpty || !host.contains('.') || host == 'localhost') {
+      return false;
+    }
     return !_shorteners.any((s) => host == s || host.endsWith('.$s'));
   }
 
@@ -1116,10 +1385,12 @@ class LemonChatController extends ChangeNotifier {
       }
     } finally {
       _busy = false;
+      _typedSpots = null;
       _changed();
     }
     if (!_confirmTyped && !_disposed && phase == ChatPhase.chatting) {
-      _offerSpots(); // spots that arrived during the turn
+      // Spots that arrived during the turn.
+      _noSpotsOnStep ? _leaveEmptySpotsStep() : _offerSpots();
     }
     if (_confirmTyped && !_disposed) {
       _confirmTyped = false;
@@ -1161,7 +1432,8 @@ class LemonChatController extends ChangeNotifier {
 
   void _stopHere() {
     heldPlan = _heldRequest = null;
-    _bot("Okay, I've stopped here. 😊 Your trip brief is still below, so you can "
+    _bot(
+        "Okay, I've stopped here. 😊 Your trip brief is still below, so you can "
         'change your must-visits or try again whenever you like.');
   }
 
@@ -1198,7 +1470,8 @@ class LemonChatController extends ChangeNotifier {
   static String planSummary(ItineraryResponse plan) {
     final buffer = StringBuffer();
     for (final day in plan.days) {
-      buffer.writeln('Day ${day.day}${day.date == null ? '' : ' (${day.date})'}:');
+      buffer.writeln(
+          'Day ${day.day}${day.date == null ? '' : ' (${day.date})'}:');
       if (day.hotel case final hotel?) {
         // Not a numbered stop: the day starts and ends there (DECISIONS 078).
         buffer.writeln('  Hotel (start and end): ${hotel.name}'
@@ -1238,7 +1511,8 @@ class LemonChatController extends ChangeNotifier {
     if (old == null) return;
     if (fromButton) _user(describeEdit(edit));
     if (plan.providerUsed == 'mock') {
-      _bot("This is a demo plan, so I can't edit its days. 🍋 Retry personalized "
+      _bot(
+          "This is a demo plan, so I can't edit its days. 🍋 Retry personalized "
           'generation first, then I can tweak any day!');
       return;
     }
@@ -1355,6 +1629,8 @@ class LemonChatController extends ChangeNotifier {
     final before = nextField;
     final swap = _pendingSwap;
     _pendingSwap = null;
+    final typedSpots = _typedSpots;
+    _typedSpots = null;
     switch (result.intent) {
       case 'switch_to_guided':
         _switchMode(ChatMode.guided);
@@ -1362,6 +1638,7 @@ class LemonChatController extends ChangeNotifier {
       case 'gibberish' || 'unsafe' || 'off_topic':
         _dropLastUserTurn();
         _botReply(result.reply);
+        if (before == 'must_visit') _bot(moreSpotsQuestion);
         return;
     }
     // The backend re-reads the whole transcript each turn; a value it now
@@ -1420,6 +1697,7 @@ class LemonChatController extends ChangeNotifier {
     ];
     // The hotel (DECISIONS 079): a named one is fact-checked by Lemon first.
     String? hotelProblem;
+    var lemonPicksHotel = false;
     final named = result.hotelName;
     if (named != null &&
         placeName != null &&
@@ -1435,9 +1713,11 @@ class LemonChatController extends ChangeNotifier {
         result.hotelChoice == 'lemon' &&
         hotelChoice != 'lemon') {
       _setLemonPicks();
+      lemonPicksHotel = true;
     }
     nextField = _freeNext();
     final firstBrief = nextField == 'confirm' && before != 'confirm';
+    final firstSpots = nextField == 'must_visit' && before != 'must_visit';
 
     if (hotelProblem != null) {
       // Lemon stops here until the traveller chooses again.
@@ -1453,7 +1733,9 @@ class LemonChatController extends ChangeNotifier {
       return;
     }
 
-    if (swap == null && unfoundPlace != null && added.isEmpty &&
+    if (swap == null &&
+        unfoundPlace != null &&
+        added.isEmpty &&
         notFound.isNotEmpty) {
       // A place typed in answer that the map doesn't know either: say so, and
       // open the swap so the spot buttons show.
@@ -1496,10 +1778,20 @@ class LemonChatController extends ChangeNotifier {
       } else {
         _bot(result.ready
             ? 'Sure thing! But before that, I have $some: 🍋'
-            : 'Got it! ✨ Before we go on, I have $some:');
+            : before == 'must_visit' && added.isNotEmpty
+                ? 'Added ${_join(added)} to your trip! 📍 Before we go on, I '
+                    'have $some:'
+                : 'Got it! ✨ Before we go on, I have $some:');
         _askNextUnfound();
       }
       if (result.spotsToLemon) _surprise();
+      return;
+    }
+
+    if (before == 'must_visit' &&
+        (nextField == 'must_visit' || result.spotsToLemon)) {
+      await _afterSpotsTurn(
+          result, added, typedSpots, namesBefore, briefBefore);
       return;
     }
 
@@ -1533,10 +1825,25 @@ class LemonChatController extends ChangeNotifier {
       _bot(hotelQuestion);
     } else if (firstBrief && result.nextField == 'hotel') {
       _bot('Got it! 🎯');
+    } else if (firstSpots) {
+      // On to the spots (DECISIONS 084): the model's reply would talk about
+      // a brief that isn't showing yet. The hotel check has spoken already.
+      if (lemonPicksHotel) _bot(_lemonPicksText);
+      if (result.ready) _bot('Sure thing! Just one quick question first. 🍋');
     } else {
       _botReply(result.reply);
     }
-    if (result.spotsToLemon) _surprise();
+    if (result.spotsToLemon) {
+      await _surprise();
+      if (_disposed) return;
+      if (firstSpots) {
+        // The spots are left to Lemon: no step, straight to the brief.
+        _spotsAnswered = true;
+        _toBrief();
+        return;
+      }
+    }
+    if (firstSpots) _askSpots();
     if (firstBrief) {
       _offerSpots(beforeBrief: true);
       _announceBrief();
@@ -1555,13 +1862,55 @@ class LemonChatController extends ChangeNotifier {
     }
   }
 
+  /// A message on the spots step that went to the chat: say what was added,
+  /// then ask again until the traveller says no (DECISIONS 084).
+  Future<void> _afterSpotsTurn(LemonChatResult result, List<String> added,
+      List<String>? typed, Set<String> namesBefore, String briefBefore) async {
+    _heldForChange = false;
+    if (result.spotsToLemon) {
+      if (added.isNotEmpty) _bot('Added ${_join(added)} to your trip! 📍');
+      await _surprise();
+      if (_disposed) return;
+      _spotsAnswered = true;
+      _toBrief();
+      return;
+    }
+    final already = [
+      for (final name in typed ?? const <String>[])
+        if (namesBefore.contains(name.toLowerCase())) name
+    ];
+    final String said;
+    if (added.isNotEmpty) {
+      said = 'Added ${_join(added)} to your trip! 📍';
+    } else if (already.isNotEmpty) {
+      said = '${_join(already)} ${already.length == 1 ? 'is' : 'are'} already '
+          'on your trip! 🍋';
+    } else if (typed != null) {
+      said =
+          "Hmm, I couldn't catch a place name there. 🍋 Type the spots you'd "
+          'like, with commas between them.';
+    } else {
+      // Something else about the trip: the model's answer.
+      _botReply(result.reply);
+      said = briefBefore != _briefKey() ? "I've updated your trip! ✨" : '';
+    }
+    if (result.ready) {
+      // "...and plan it": the spots are done.
+      if (said.isNotEmpty) _bot(said);
+      _spotsAnswered = true;
+      _toBrief();
+      return;
+    }
+    _bot(said.isEmpty ? moreSpotsQuestion : '$said $moreSpotsQuestion');
+  }
+
   /// Typed must-visits join the brief; ones the map didn't know are named
   /// once. Removed ones stay removed (the transcript is re-read each turn).
-  String _latestUserText() =>
-      (_history.lastWhere((t) => t.role == 'user',
-                  orElse: () => ChatTurn(role: 'user', content: ''))
-              .content)
-          .toLowerCase();
+  String _latestUserText() => (_history
+          .lastWhere((t) => t.role == 'user',
+              orElse: () => ChatTurn(role: 'user', content: ''))
+          .content)
+      .toLowerCase();
 
   List<String> _mergeMustVisits(List<MustVisitPlace> found) {
     final notFound = <String>[];
@@ -1672,8 +2021,8 @@ class LemonChatController extends ChangeNotifier {
     _resolveUnfound();
   }
 
-  void _afterSwap(String old, List<String> added, List<String> notFound,
-      bool firstBrief) {
+  void _afterSwap(
+      String old, List<String> added, List<String> notFound, bool firstBrief) {
     if (firstBrief) _briefPending = true;
     if (added.isNotEmpty) {
       _bot("Got it! I've added ${_join(added)} instead of $old. ✨");
@@ -1699,7 +2048,10 @@ class LemonChatController extends ChangeNotifier {
     }
     _unfoundAnswered = false;
     nextField = _freeNext();
-    if (nextField != 'confirm') {
+    if (nextField == 'must_visit') {
+      // Back on the spots step (DECISIONS 084).
+      _spotsOffered ? _bot(moreSpotsQuestion) : _askSpots();
+    } else if (nextField != 'confirm') {
       _bot(_freeAsks[nextField]!);
     } else {
       // Every place is cleared up: the spot list, then the brief.
@@ -1764,6 +2116,9 @@ class LemonChatController extends ChangeNotifier {
       if (nextField == 'confirm') {
         _bot('$label it is! ✨');
         if (before != 'confirm') _announceBrief();
+      } else if (nextField == 'must_visit') {
+        _bot('$label it is! ✨');
+        _askSpots();
       } else {
         _bot('$label it is! ✨ ${_freeAsks[nextField]}');
       }
@@ -1923,7 +2278,8 @@ class LemonChatController extends ChangeNotifier {
       final missing = result.missingMustVisits.map((n) => n.toLowerCase());
       final noneFit = request.mustVisit.isNotEmpty &&
           result.providerUsed != 'mock' &&
-          request.mustVisit.every((m) => missing.contains(m.name.toLowerCase()));
+          request.mustVisit
+              .every((m) => missing.contains(m.name.toLowerCase()));
       if (noneFit) {
         // Ask first (DECISIONS 070): the plan is ready, but without any of
         // the places the traveller asked for.
@@ -2077,7 +2433,8 @@ class LemonChatController extends ChangeNotifier {
     final to = plan?.days.where((d) => d.day == edit.toDay).firstOrNull;
     final index = (edit.stop ?? 0) - 1;
     if (plan == null || from == null || to == null) {
-      _bot("I couldn't find that day in your plan. 🗓️ Which day should it go to?");
+      _bot(
+          "I couldn't find that day in your plan. 🗓️ Which day should it go to?");
       return;
     }
     if (index < 0 || index >= from.activities.length) {
@@ -2087,14 +2444,19 @@ class LemonChatController extends ChangeNotifier {
     }
     final stop = from.activities[index];
     if (from.activities.length == 1) {
-      _bot('${_stopName(stop)} is the only stop on day ${edit.day}, so I kept it '
+      _bot(
+          '${_stopName(stop)} is the only stop on day ${edit.day}, so I kept it '
           'there. 🍋 I can swap it for something else instead, if you like!');
       return;
     }
     final (left, added, _) = moveAcrossDays(from, index, to);
-    _applyMove(plan, plan.withDays([left, added]),
-        'Moved ${_stopName(stop)} to day ${edit.toDay}', {edit.day, edit.toDay!});
-    _bot('Done! ✨ ${_stopName(stop)} is now on day ${edit.toDay} at ${stop.time}. '
+    _applyMove(
+        plan,
+        plan.withDays([left, added]),
+        'Moved ${_stopName(stop)} to day ${edit.toDay}',
+        {edit.day, edit.toDay!});
+    _bot(
+        'Done! ✨ ${_stopName(stop)} is now on day ${edit.toDay} at ${stop.time}. '
         'Tap Undo on the itinerary if you change your mind.');
   }
 
@@ -2137,7 +2499,9 @@ class LemonChatController extends ChangeNotifier {
     if (sorted.isEmpty) return 'the whole trip';
     if (sorted.length == 1) return 'day ${sorted.single}';
     final run = sorted.last - sorted.first == sorted.length - 1;
-    if (run && sorted.length > 2) return 'days ${sorted.first} to ${sorted.last}';
+    if (run && sorted.length > 2) {
+      return 'days ${sorted.first} to ${sorted.last}';
+    }
     return 'days ${sorted.sublist(0, sorted.length - 1).join(', ')} and ${sorted.last}';
   }
 
@@ -2165,7 +2529,8 @@ class LemonChatController extends ChangeNotifier {
   void _hotelFromChat(PlanEdit edit) {
     final plan = latestItinerary!, hotel = edit.hotel;
     if (plan.providerUsed == 'mock') {
-      _bot("This is a demo plan, so I can't set its hotel. 🍋 Retry personalized "
+      _bot(
+          "This is a demo plan, so I can't set its hotel. 🍋 Retry personalized "
           "generation first, then tell me where you're staying!");
       return;
     }
@@ -2235,7 +2600,8 @@ class LemonChatController extends ChangeNotifier {
     final name = raw.trim();
     if (_busy || name.isEmpty || placeName == null) return;
     if (name.length > 200) {
-      _bot('That name is a bit long! 🏨 Just the hotel name, and the area if you know it.');
+      _bot(
+          'That name is a bit long! 🏨 Just the hotel name, and the area if you know it.');
       return;
     }
     _user('Our hotel: $name');
@@ -2294,8 +2660,8 @@ class LemonChatController extends ChangeNotifier {
         group.$2.add(day.day);
       }
     }
-    final everyDay = groups.length == 1 &&
-        groups.single.$2.length == plan.days.length;
+    final everyDay =
+        groups.length == 1 && groups.single.$2.length == plan.days.length;
     return [
       for (final g in groups) HotelStay(g.$1, everyDay ? const [] : g.$2)
     ];

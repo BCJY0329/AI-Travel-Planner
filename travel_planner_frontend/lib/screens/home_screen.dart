@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../chat/chat_message.dart';
 import '../chat/lemon_chat_controller.dart';
 import '../config/app_theme.dart';
 import '../models/itinerary_models.dart' show TripHotel;
@@ -113,6 +114,25 @@ class _HomeScreenState extends State<HomeScreen> {
   void _openChat() {
     setState(() => _open = true);
     _chat.startIfNeeded();
+  }
+
+  // Messages in the chat when it was last minimised (DECISIONS 083).
+  int _read = 0;
+
+  void _closeChat() => setState(() {
+        _open = false;
+        _read = _chat.messages.length;
+      });
+
+  /// Lemon's messages since the chat was minimised, counted once she has
+  /// finished replying: the badge on her button.
+  int get _unread {
+    if (_open || _chat.isBusy) return 0;
+    final all = _chat.messages;
+    return all
+        .skip(_read.clamp(0, all.length))
+        .where((m) => m.sender == ChatSender.bot)
+        .length;
   }
 
   @override
@@ -262,7 +282,10 @@ class _HomeScreenState extends State<HomeScreen> {
                       Positioned(
                           right: 20,
                           bottom: 16,
-                          child: LemonBubble(onTap: _openChat)),
+                          child: ListenableBuilder(
+                              listenable: _chat,
+                              builder: (context, _) => LemonBubble(
+                                  onTap: _openChat, unread: _unread))),
                     // Wide screens dim the page behind the open chat; a tap
                     // on it minimises the chat, which keeps working (DECISIONS
                     // 080). Phones show the chat full screen instead.
@@ -274,7 +297,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               child: GestureDetector(
                                   key: const ValueKey('chat-scrim'),
                                   behavior: HitTestBehavior.opaque,
-                                  onTap: () => setState(() => _open = false),
+                                  onTap: () => _closeChat(),
                                   child: TweenAnimationBuilder<double>(
                                       tween: Tween(begin: 0, end: .35),
                                       duration:
@@ -323,10 +346,10 @@ class _HomeScreenState extends State<HomeScreen> {
                                                     .clamp(360, 850))
                                             .toDouble();
                                       }),
-                              onClose: () => setState(() => _open = false),
+                              onClose: () => _closeChat(),
                               onViewItinerary: () {
                                 _select(4);
-                                setState(() => _open = false);
+                                _closeChat();
                               })),
                   ]))),
     );

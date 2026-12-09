@@ -6,7 +6,14 @@ import 'lemon_motion.dart';
 
 class LemonBubble extends StatefulWidget {
   final VoidCallback onTap;
-  const LemonBubble({super.key, required this.onTap});
+
+  /// Lemon's messages the traveller hasn't seen since minimising the chat
+  /// (DECISIONS 083): a red count on her button, like a chat app's badge.
+  final int unread;
+  const LemonBubble({super.key, required this.onTap, this.unread = 0});
+
+  /// The badge's red: white numbers on it are 5.4:1.
+  static const badgeColor = Color(0xFFD63B30);
 
   /// Shown in turn each time the card opens (DECISIONS 057).
   static const invitations = [
@@ -40,14 +47,42 @@ class _LemonBubbleState extends State<LemonBubble> {
   Widget build(BuildContext context) {
     final width = math.min(340.0, MediaQuery.sizeOf(context).width - 40);
     return Stack(clipBehavior: Clip.none, children: [
+      // A lemon-yellow halo with a wider pulse (DECISIONS 083).
       if (!_expanded)
         const Positioned(
             left: 0,
             top: 0,
-            child: PulseRing(size: 76, color: AppTheme.primary)),
+            child: PulseRing(
+                size: 76,
+                color: AppTheme.accentLemon,
+                width: 4,
+                spread: .3)),
       _launcher(width),
+      if (widget.unread > 0)
+        Positioned(
+            right: -2,
+            top: -2,
+            child: IgnorePointer(child: _badge(widget.unread))),
     ]);
   }
+
+  Widget _badge(int count) => Container(
+      key: const ValueKey('lemon-unread'),
+      constraints: const BoxConstraints(minWidth: 24),
+      height: 24,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+          color: LemonBubble.badgeColor,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: AppTheme.surface, width: 2)),
+      child: Text(count > 9 ? '9+' : '$count',
+          style: const TextStyle(
+              color: Colors.white,
+              fontFamily: AppTheme.buttonFont,
+              fontSize: 12.5,
+              height: 1,
+              fontWeight: FontWeight.w700)));
 
   // The expanded card wears the chat panel's look (DECISIONS 051): its
   // sorbet header fade and a sand edge, with Fredoka and Lexend type
@@ -68,9 +103,11 @@ class _LemonBubbleState extends State<LemonBubble> {
           : Colors.black.withValues(alpha: .25),
       shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(_expanded ? 28 : 40),
-          side: BorderSide(
-              color: _expanded ? AppTheme.sandBorder : AppTheme.skyBlue,
-              width: 1.5)),
+          // No blue ring on the round button: the lemon halo alone
+          // (DECISIONS 083).
+          side: _expanded
+              ? const BorderSide(color: AppTheme.sandBorder, width: 1.5)
+              : BorderSide.none),
       clipBehavior: Clip.antiAlias,
       child: Ink(
         decoration: BoxDecoration(gradient: _expanded ? _panelFade : null),
@@ -81,7 +118,10 @@ class _LemonBubbleState extends State<LemonBubble> {
           onHover: (value) => _update(hover: value),
           onFocusChange: (value) => _update(focused: value),
           child: Semantics(
-            label: 'Ask Lemon',
+            label: widget.unread > 0
+                ? 'Ask Lemon, ${widget.unread} new '
+                    'message${widget.unread == 1 ? '' : 's'}'
+                : 'Ask Lemon',
             button: true,
             child: _LauncherSize(
               child: SizedBox(

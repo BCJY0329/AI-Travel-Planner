@@ -3,6 +3,15 @@ import 'package:http/http.dart' as http;
 import '../config/api_config.dart';
 import '../models/travel_models.dart';
 
+/// A search the backend answered with an error; [statusCode] tells a bad
+/// request (422) from an outage (DECISIONS 086).
+class TravelApiException implements Exception {
+  final int statusCode;
+  const TravelApiException(this.statusCode);
+  @override
+  String toString() => 'Travel search failed ($statusCode)';
+}
+
 class TravelApiService {
   TravelApiService({http.Client? client, http.Client? hotelClient})
       : _client = client,
@@ -23,7 +32,7 @@ class TravelApiService {
     final response =
         await ((client ?? _client)?.get(uri) ?? http.get(uri)).timeout(timeout);
     if (response.statusCode != 200) {
-      throw const FormatException('Travel search failed');
+      throw TravelApiException(response.statusCode);
     }
     final data = jsonDecode(response.body) as Map<String, dynamic>;
     return data[key] as List;

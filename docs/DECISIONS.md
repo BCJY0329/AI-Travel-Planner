@@ -836,3 +836,94 @@ The user approved the full plan ("go ahead").
 - **Controls:** the current step's controls sit on a white card in the message list, so buttons never sit on the wallpaper; the message box stays on the white bottom tray.
 
 **Choices the agent made:** the controls card stays in the scrolling list rather than a fixed bottom tray (a tall step such as the brief or interests would otherwise take most of the panel); the brief's rows are plain rows instead of `ListTile`s, so a long label or tag wraps; the wallpaper is drawn rather than bundled, matching the mockup's shapes.
+
+## 081 - Chat: four icon buttons back, quieter wallpaper, one plain placeholder (2026-12-08)
+
+**Asked (after seeing 080 in the app):** keep some symbols, namely settings, add photos and send; Minimise goes back to how it looked before 080; the wallpaper stays lemon with a hint of warm sand but its symbols are greyed out so they stand out less; a mockup first. Mockup canvas: https://claude.ai/artifact/NNHFDZWqMHGs7hf7PCsRRT (today's look and options A, B, C). The user chose **B, lemon sand with softer grey** and asked for the "Try …" placeholder to become something like "Type something for Lemon", in a softer grey, then "go ahead".
+
+**As built (supersedes those parts of 080):**
+- **Icon buttons, as before 080:** the header's gear (`Icons.settings_outlined`, tooltip "Chat settings", same chat-mode menu) and close ✕ (`Icons.close_rounded`, tooltip "Close assistant"; it minimises as before); the typing bar's add-photos icon (`Icons.add_photo_alternate_outlined`, tooltip "Add photos (up to 5)") and the round sky-blue send arrow (`Icons.arrow_upward_rounded`, tooltip "Send message"). Every other chat button stays words only.
+- **Wallpaper (option B):** page `#FCF5E0` (lemon with sand), doodles `#E3DDD3` (soft warm grey) in `AppTheme.chatWallpaper` / `chatDoodle`; same drawings and tile.
+- **Header layout (the user, after a look):** Lemon's avatar, name and status on the left, the gear and ✕ on the right, as before 080 (080's `Wrap` shrank to its contents and sat centred); her name ellipsizes instead of wrapping the buttons below.
+- **Header colour and size (the user, after a look):** back to the warm sand-lemon `AppTheme.sorbet` (`#FBF6E3`) of before 080, flat with no gradient (the pre-080 fade is gone); the progress strip under it shares the colour and a `sandBorder` edge (without it the header has that edge). Bigger: avatar radius 25 (was 20), "Lemon.ai" 19 px (was 16.5), "Travel planner" 14 px in `sorbetInk` (7.9:1; was 12.5 px grey), online dot 10 px (was 8), gear and ✕ 24 px (were 20).
+- **Placeholder:** "Type something for Lemon" at every step (the per-step "Try …" and hotel hints are gone), in `AppTheme.chatHint` `#A3ABB5`, weight 500.
+
+**Choices the agent made:** one placeholder everywhere, including the hotel step (Lemon's question already says what to type); the placeholder grey is deliberately low contrast because it is a hint, not content.
+
+## 082 - Place names get capitals; Lemon's messages come one at a time; spots load quietly (2026-12-08)
+
+**Asked (after trying the app):** the itinerary said "kuala lumpur, malaysia itinerary"; places should start with capitals. While Lemon waits for the traveller's answer she was showing "…" while she looked for popular spots; she should do that behind the scenes. And she shouldn't send all her messages at once: a short gap between each, so the traveller isn't overwhelmed.
+
+**As built (frontend only):**
+- **Capitals:** `LemonChatController.tidyPlace` capitalises a place typed all in lower case ("kuala lumpur, malaysia" → "Kuala Lumpur, Malaysia"; small joining words such as of, de, la, the stay lower case after the first word; hyphenated parts each get a capital). A place with any capital letter is kept exactly as written ("USA", "McAllen"). Applied when the destination and its label are set, so the brief, the plan request, the itinerary title, the copied text and the search tabs all get the tidy name.
+- **Spots in the background:** in free text the "Lemon is finding popular spots…" dots no longer show; the spots still load as soon as the destination is known (069), and the brief still says "Lemon is still finding popular spots…" if they aren't in yet. Guided mode keeps the dots on the must-visit step, where the traveller is waiting for that list.
+- **One message at a time:** the chat panel shows the traveller's messages, and Lemon's first reply after them, at once. Each further message of hers in a row waits its turn behind her typing dots ("Lemon is typing…"): 0.5 s + 8 ms per character of the message before it, between 0.7 and 1.5 s (`LemonChatPanel.paceFor`). The step's controls (buttons, brief) appear after her last message. Paced with an animation ticker, so it only changes what is on screen; the conversation itself (`messages`, history) is unchanged.
+
+**Choices the agent made:** the gap depends on the length of the message before it (time to read it); the first reply needs no gap because her typing dots already ran while she was thinking; pacing applies also with reduced motion (it is timing, not movement).
+
+## 083 - Chat bubbles pop in; unread badge on Lemon's button; lemon-yellow halo (2026-12-08)
+
+**Asked:** a pop-up animation for the chat bubbles instead of a message just appearing; a notification or number beside Lemon's button when the chat is minimised and she has finished responding; her button's pulsing halo in lemon yellow with a slightly bigger pulse.
+
+**As built (frontend only):**
+- **Pop:** every message in the chat (text, photos, spots, media, edit previews) grows out of its bubble's tail corner (Lemon's bottom left, the traveller's bottom right) from 70 % with a small overshoot (`Curves.easeOutBack`) while fading in over the first ~45 % of 380 ms (`RiseIn(pop: true)`). The controls card and typing dots keep the gentle rise. Skipped with reduced motion; messages already there when the panel opens don't replay. Works with 082's pacing: each paced message pops as it shows.
+- **Unread badge:** minimising the chat (✕, a tap on the dimmed page, or the full-screen chat's close) remembers how many messages there were; Lemon's messages after that show as a red count (`LemonBubble.badgeColor` `#D63B30`, white numbers 5.4:1, white ring) at the top-right of her button, "9+" past nine. It shows only once she has finished (not while she is busy, such as while a plan is being made) and clears when the chat opens. Screen readers hear "Ask Lemon, 2 new messages".
+- **Halo:** `PulseRing` takes a `spread`; Lemon's button uses `AppTheme.accentLemon` `#F9D648`, 4 px, growing to 1.3× (was sky blue `primary`, 3 px, 1.16×). Other pulse rings are unchanged.
+- **No blue ring (the user, after a look):** the round button's own sky-blue 1.5 px border is gone, so only the lemon halo shows; the expanded card keeps its sand edge.
+
+**Choices the agent made:** a red count like chat apps rather than a lemon dot, so it reads as "new" at a glance; the count is Lemon's messages only.
+
+## 084 - Free text: the popular spots are their own step; the brief waits for "no" (2026-12-08)
+
+**Asked (after trying the app):** once the traveller named their hotel, Lemon showed the spots and jumped to the brief about a second later, so there was no time to answer and the list was easy to miss. The user chose option A (spots as their own step, the brief waits), keeping the brief's must-visit Change button and making it go back to the spots message instead of a new "Add more?" button; Lemon asks whether to add more or skip, and keeps asking until the traveller says no; typed spots are split at commas ("Batu Caves, KLCC, Muzium Negara").
+
+**As built (frontend only):**
+- **The step:** free text now goes destination → dates → hotel → **spots** → brief (`_freeNext` returns `must_visit`). It is skipped when there are no spots to show (none, unavailable, too broad), when the spots are left to Lemon, and once the brief has been shown. A new destination starts it again. "Got it! 🎯" before the list is gone; the model's reply is not shown on the way in (it would talk about a brief that isn't there yet), only the hotel check's own words or "Leave it to me! 🏨". A "plan it" there gets "Sure thing! Just one quick question first. 🍋".
+- **The list:** "Here are some popular spots in Paris, France! 📍 Tap any you'd love to visit, or type their names with commas, like “Eiffel Tower, Louvre Museum”. You can also say “surprise me” and I'll pick for you! ✨" (the examples are the first two spots). Under it: **Continue with N spots** / **Skip for now** and **Surprise me**, as in guided mode.
+- **Still loading:** "Are there any places you'd love to see in …? 📍 Let me find some popular spots for you…" with the "Lemon is finding popular spots…" dots (082's quiet loading still holds before this step); the list follows when it comes. If none come, Lemon says so and shows the brief. A question about a place she couldn't find (071) still comes first.
+- **Typed answers on the step:** "no", "nope", "skip", "that's all", "that's it", "nothing else", "go ahead", "I'm good", "show me the brief" end the step without a model call. "Surprise me", "you pick" or "up to you" let Lemon pick, then the brief. Anything else that reads as places (no numbers or trip words such as days, people, budget, hotel, change, instead) is split at commas and semicolons (a leading "and" dropped, lower-case names capitalised, duplicates dropped, at most 10) and sent to Lemon as "We must visit A, B, C." so each is checked on the map like any must-visit; the traveller's own words are what the chat shows. She answers "Added A and B to your trip! 📍 Would you like to add any other spots, or shall we skip ahead to your trip brief? 📍", or "A is already on your trip!", or asks for names with commas when she caught none; a place the map doesn't know gets 071's swap-or-continue question first, then the step again. A message about something else goes to Lemon as written; she answers it and asks again.
+- **Change on the brief's Must-visit row** (free text): scrolls the chat back to Lemon's spots message, lights it in soft lemon for about 1.5 s, and shows a **Back to brief** button at the bottom of the chat until the traveller is back down. Tapping spots there updates the brief without scrolling away; a new message brings the chat down. With no spots message it opens the spot picker under the brief as before. Guided mode is unchanged.
+
+**Choices the agent made:** the comma rewrite only for messages that read as a list of places, so "make it 3 days" still reaches Lemon as written; names are joined with commas only (no "and"), so a name like "Arts and Science Museum" isn't split; the light shows while the chat glides up, not only after.
+
+## 085 - Shorter Lemon messages, spots six at a time, slower pacing, lemon-sand header (2026-12-08)
+
+**Asked (after trying the app):** the header's "Travel planner" looked like a different font: bold it and say "Your personal travel planner"; the header (only) lemon yellow with a touch of warm sand. Lemon still said too much in one go and the chat jumped to the bottom before the traveller could read: a 5–6 s gap between her messages, a few spots (5–7) with a new "Show me more" button (or typed) that gives only new ones, shorter messages with examples in the text box. Also the spaced-out dates in the brief ("2 0 2 6-1 2-2 6"). The user chose: header `#F8E6A0`, a pause by length (3–6 s), 6 spots a time, and shortening every step message.
+
+**As built (frontend only):**
+- **Header:** `AppTheme.chatHeader` `#F8E6A0` on the chat header only (the progress strip and the rest keep their colours). "Your personal travel planner" in Outfit 700, 14 px, `sorbetInk` (6.8:1; "Lemon.ai" 9.3:1), one line with "…". It had no font set and fell back to a thin default.
+- **Pacing:** `LemonChatPanel.paceFor` is 2 s + 25 ms per character of the message before, between 3 and 6 s (was 0.7–1.5 s). Lemon's first reply after the traveller still comes at once.
+- **Scroll:** a new message brings the chat down, but never past the top of Lemon's newest message (each message has a `GlobalKey`; the target is the smaller of the end and its top less 8 px). If the traveller has scrolled up by hand (more than 48 px from the end when their scroll stops), Lemon's new messages don't move the chat; their own next message does.
+- **Spots in batches:** `LemonChatController.spotBatch` = 6. Lemon's first list holds the 6 most popular; `moreSpots()` (the "Show me more" pill under the newest list, only while more remain) echoes "Show me more" and sends the next 6 in a new message ("Here are a few more! 📍", the final batch "Here are the last few I found! 📍"). Typed on the free-text spots step, "show me more", "more", "more spots please", "any more?", "what else" do the same (`moreSpotsWords`, no model call); with none left, "That's all the popular spots I found! 📍". The backend's 20 spots make 6 + 6 + 6 + 2. The spot pills under a control (swap a place, the brief's must-visit item) show 6 with the same button revealing 6 more in place. The old "Show N more" (past 10) is gone.
+- **Shorter messages:** every guided step question, free text's dates question, the spots list ("Here are some popular spots in X! 📍 Tap any you like, or type names with a comma between each."), the spots step questions, the too-broad / none / unavailable messages, the brief ("… Tap any detail to change it."), and the switch to free text are one or two short sentences. The hotel question (`hotelQuestion`, matching the backend's `HOTEL_QUESTION`) is unchanged.
+- **Examples in the text box:** `LemonChatController.inputHint`: free text's destination step "e.g. 5 days in Kyoto from Dec 3, two of us", dates "e.g. 3 to 7 March", the spots step "e.g. <first two spots>", the hotel step (both modes) "Your hotel's name and area", guided destination "e.g. Kyoto"; otherwise "Type something for Lemon". One line, ellipsised.
+- **Brief font:** the brief's labels and values are set to Outfit (values 15 px, 600); they had no font and picked up a wide inherited font that spread the dates out.
+
+**Choices the agent made:** the backend's own replies (`chat_parser`) were left as they are (they are already short, and the plan was frontend only); "anything else" is not a "more" phrase because it can mean "that's all"; the "Show me more" button is a small outlined pill, not a full-width button, so it reads as part of the list.
+
+**Greetings (the user, after reading the change):** the start-up greeting keeps its warm wording, only a little shorter, as it is the first thing the traveller reads, and it is the same in both modes (the user chose the guided wording, which fits both): "Hi, I'm Lemon! 🍋 Your helpful travel planning assistant! Together, we'll plan the greatest adventure. Where are we thinking of going today? ✈️" (`LemonChatController.greeting`). Free text's example stays in the text box placeholder. Every other message stays short.
+
+**Spacing (the user, after a look: "all the messages look close to each other"):** the space above a bubble is 14 px when the sender changes (was 8) and 6 px within one sender's run (was 3) (`ChatBubbleWidget.gapNewSender` / `gapSameSender`).
+
+## 086 - Flights: no search from an airport to itself (2026-12-08)
+
+**Reported:** the Flights tab showed "Unable to load flights" after a trip to Kuala Lumpur; the backend log showed `GET /flights/search?origin=KUL&destination=KUL…` → 422. Cause: following a trip fills **To** with the destination's airport and never touches **From**, which starts as KUL, so a Kuala Lumpur trip searched KUL → KUL; Duffel refuses that with 422, passed through, and the app showed its general error. Duffel itself was working (KUL → NRT, 200 in ~2.5 s). The user asked about locals visiting Kuala Lumpur: they fly from another airport (e.g. PEN → KUL), or need no flight if they live there. The user approved the fix and the wording.
+
+**As built:**
+- **Following a trip:** if the trip's first airport is the current **From**, **From** is cleared, no search runs, and the airports line says "Where are you flying from? Enter your airport code. Already in Kuala Lumpur? You won't need a flight." (the city is the destination before its first comma); the results area says "Enter the airport you're flying from, then Find Flights."
+- **Find Flights (also the swap, airport chips, Enter):** the same code both ways shows "From and To are the same airport. No flight needed!"; an empty box "Enter airport codes for From and To."; neither calls the backend.
+- **422 from the backend:** "Check the airport codes and date, then try again." instead of "Unable to load flights"; these notices have no Retry (repeating can't help). Other failures keep "Unable to load flights. Please try again." with Retry. `TravelApiService` now throws `TravelApiException(statusCode)` (was a `FormatException`) for any non-200 search; every caller still catches it.
+- **Backend:** `/flights/search` answers the same airport both ways (after trimming and upper-casing) with 422 "origin and destination must be different airports", without calling Duffel.
+
+**Choices the agent made:** the notices sit in the results card (`FlightsViewNotices`), with a plane icon rather than the "offline" cloud.
+
+
+## 087 - Typed place names: allow a typo or joined words; swap-step order (2026-12-08)
+
+**Reported:** a must-visit typed as "seaife busan aquarium" got "I couldn't find it near Busan on the map". Cause (from the code; the live Geoapify answer was not checked): `poi_lookup.same_place` needed every word of the typed name, kind words aside, to appear exactly in the map's name, so one typo ("seaife"), or "Sealife" against "SEA LIFE", rejected the right place even when the geocoder found it. The user also asked to swap "Or type the name of another place below." with the "Continue without it" button.
+
+**As built:**
+- `same_place` also accepts the names equal once spaces are dropped ("Sealife" ~ "SEA LIFE"), and lets each typed word of 5+ letters match anywhere in the found name with one slip (two from 9 letters), including across words ("seaife" ~ "sea life", "Yonggungsa" ~ "Yonggung Temple"). Words of 3–4 letters still need an exact match. The earlier rejections (DECISIONS 071: "Hanamiya Kissa", "Arashiyama Monkey Park" and the rest) still fail. It also serves the hotel check and plan grounding, which get the same tolerance.
+- Swap step ("unfound"): spots, Show me more, **Continue without it**, then the "Or type the name of another place below." line.
+
+**Not fixed:** if Geoapify itself returns nothing for a misspelt name, Lemon still can't find it.

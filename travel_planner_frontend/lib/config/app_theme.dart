@@ -95,6 +95,9 @@ class AppTheme {
   static const Color sandBorder = Color(0xFFEADBC2);
   static const Color sandInk = Color(0xFF4E3B22); // 8.6:1 on sand
   static const Color sorbetInk = Color(0xFF5E4A1A); // 7.9:1 on sorbet
+  // The chat header only: lemon yellow with a touch of warm sand
+  // (DECISIONS 085). sorbetInk reads 6.8:1 on it, the name 9.3:1.
+  static const Color chatHeader = Color(0xFFF8E6A0);
   // Peach and lilac belong to the itinerary, Discover and the traveller's
   // chat bubble only; Flights, Hotels and Attractions use sky blue, lemon
   // and sand (DECISIONS 048).
@@ -127,13 +130,16 @@ class AppTheme {
   // The chat restyle (DECISIONS 080): flat solid bubbles with a slight
   // shadow, no fades. Lemon's are lemon mixed with sand (lemonBubbleInk
   // about 10:1), the traveller's sky blue (travellerBubbleInk about 8:1).
-  // The message area keeps its cream, with travel line drawings in sand.
+  // The message area is lemon with sand, its travel line drawings a soft
+  // warm grey so they stay in the background (option B, 2026-12-08).
   static const Color lemonBubble = Color(0xFFF6E7B2);
   static const Color lemonBubbleInk = Color(0xFF3D3524);
   static const Color travellerBubbleFill = Color(0xFFBAD5F3);
   static const Color travellerBubbleInk = Color(0xFF1F3556);
-  static const Color chatWallpaper = Color(0xFFFFFCF5);
-  static const Color chatDoodle = Color(0xFFD9C7A3);
+  static const Color chatWallpaper = Color(0xFFFCF5E0);
+  static const Color chatDoodle = Color(0xFFE3DDD3);
+  // The typing box's placeholder: a soft grey that stays quiet.
+  static const Color chatHint = Color(0xFFA3ABB5);
   static const Color chatDivider = Color(0xFFEFEAE0);
   // Thin progress bar: done, current, to do; and the small grey buttons.
   static const Color progressDone = Color(0xFF6E9BCB);

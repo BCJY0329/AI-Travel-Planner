@@ -85,8 +85,15 @@ class PulseRing extends StatelessWidget {
   final double size;
   final Color color;
   final double width;
+
+  /// How far the ring grows past [size] at the end of a pulse.
+  final double spread;
   const PulseRing(
-      {super.key, required this.size, required this.color, this.width = 3});
+      {super.key,
+      required this.size,
+      required this.color,
+      this.width = 3,
+      this.spread = .16});
   @override
   Widget build(BuildContext context) {
     if (MediaQuery.disableAnimationsOf(context)) {
@@ -98,7 +105,7 @@ class PulseRing extends StatelessWidget {
             reverse: false,
             builder: (t, child) => Opacity(
                 opacity: (1 - t) * .6,
-                child: Transform.scale(scale: 1 + .16 * t, child: child)),
+                child: Transform.scale(scale: 1 + spread * t, child: child)),
             child: Container(
                 width: size,
                 height: size,

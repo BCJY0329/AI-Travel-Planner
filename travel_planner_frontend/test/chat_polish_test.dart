@@ -26,7 +26,8 @@ class _SlowPlanApi extends FakeLemonApi {
 void main() {
   Future<LemonChatController> panel(WidgetTester tester,
       {FakeLemonApi? api, String? field, bool reduced = false}) async {
-    final c = LemonChatController(mode: ChatMode.guided, api: api ?? FakeLemonApi());
+    final c =
+        LemonChatController(mode: ChatMode.guided, api: api ?? FakeLemonApi());
     addTearDown(c.dispose);
     c.startIfNeeded();
     if (field != null) c.nextField = field;
@@ -46,13 +47,13 @@ void main() {
   testWidgets('Pill chat box holds the field and a Send button',
       (tester) async {
     await panel(tester);
-    expect(find.text('Try Kyoto, or a beach trip in Bali'), findsOneWidget);
-    // Words only (DECISIONS 080): no arrow icon.
-    expect(find.byIcon(Icons.arrow_upward_rounded), findsNothing);
-    expect(find.text('Add photos'), findsOneWidget);
+    // The first step shows an example (DECISIONS 085).
+    expect(find.text('e.g. Kyoto'), findsOneWidget);
+    expect(find.byIcon(Icons.arrow_upward_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.add_photo_alternate_outlined), findsOneWidget);
     // The send button sits inside the pill, to the right of the field.
     final field = tester.getRect(find.byType(TextField));
-    final send = tester.getRect(find.text('Send'));
+    final send = tester.getRect(find.byTooltip('Send message'));
     expect(send.left, greaterThan(field.right - 1));
     expect((send.center.dy - field.center.dy).abs(), lessThan(4));
     expect(tester.takeException(), isNull);
@@ -64,7 +65,7 @@ void main() {
     final greeting = tester.widget<RiseIn>(find.byType(RiseIn).first);
     expect(greeting.play, isFalse, reason: 'shown when the panel opened');
     await tester.enterText(find.byType(TextField), 'Kyoto');
-    await tester.tap(find.text('Send'));
+    await tester.tap(find.byTooltip('Send message'));
     await tester.pump();
     final rises = tester.widgetList<RiseIn>(find.byType(RiseIn)).toList();
     expect(rises.where((r) => r.play).length, greaterThanOrEqualTo(1));
@@ -78,7 +79,7 @@ void main() {
     final api = FakeLemonApi()..pending = Completer<LemonChatResult>();
     await panel(tester, api: api);
     await tester.enterText(find.byType(TextField), 'Kyoto');
-    await tester.tap(find.text('Send'));
+    await tester.tap(find.byTooltip('Send message'));
     await tester.pump();
     expect(find.byType(TypingDots), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);

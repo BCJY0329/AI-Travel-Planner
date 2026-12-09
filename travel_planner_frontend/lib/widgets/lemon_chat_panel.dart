@@ -1,4 +1,8 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import '../chat/chat_message.dart';
 import '../chat/lemon_chat_controller.dart';
@@ -27,11 +31,18 @@ class LemonChatPanel extends StatefulWidget {
       this.onViewItinerary,
       this.onResize,
       this.photoPicker});
+
+  /// The pause before Lemon's next message in a row (DECISIONS 082, timing
+  /// 085): time to read the one before it, 3 s for a short message up to
+  /// 6 s for a long one.
+  static Duration paceFor(String? before) => Duration(
+      milliseconds: (2000 + 25 * (before?.length ?? 0)).clamp(3000, 6000));
   @override
   State<LemonChatPanel> createState() => _LemonChatPanelState();
 }
 
-class _LemonChatPanelState extends State<LemonChatPanel> {
+class _LemonChatPanelState extends State<LemonChatPanel>
+    with SingleTickerProviderStateMixin {
   late final TextEditingController _text;
   late final TextEditingController _other;
   final _scroll = ScrollController();
@@ -43,9 +54,28 @@ class _LemonChatPanelState extends State<LemonChatPanel> {
   bool _gripHover = false;
   // Messages already shown appear at once; later ones rise in (057).
   late int _seen;
-  // Spot messages showing their whole list ("Show more").
-  final Set<ChatMessage> _allSpots = {};
+  // Spots shown under a control, a batch at a time (DECISIONS 085).
+  int _controlSpotCount = LemonChatController.spotBatch;
   final _textFocus = FocusNode();
+
+  // Lemon's messages from one turn come one at a time, with her typing dots
+  // in between, so a run of them doesn't land at once (DECISIONS 082).
+  // [_shown] messages are on screen; the rest wait on [_pace], a ticker so
+  // tests settle it like any animation.
+  late int _shown;
+  late final AnimationController _pace;
+
+  // Change on the brief's must-visit row scrolls back to Lemon's spots
+  // message and lights it up briefly; "Back to brief" returns (DECISIONS
+  // 084). While the traveller is up there, new taps don't scroll away.
+  final Map<ChatMessage, GlobalKey> _spotKeys = {};
+  ChatMessage? _lit;
+  Timer? _litTimer;
+  bool _awayFromBrief = false;
+  int _countWhenAway = 0;
+
+  bool get _pacing => _shown < c.messages.length;
+
   @override
   void initState() {
     super.initState();
@@ -54,12 +84,143 @@ class _LemonChatPanelState extends State<LemonChatPanel> {
     _other = TextEditingController(text: c.otherInterests);
     _lastField = c.controlField;
     _seen = c.messages.length;
+    _shown = c.messages.length;
+    _pace = AnimationController(vsync: this)
+      ..addStatusListener((status) {
+        if (status != AnimationStatus.completed || !mounted) return;
+        setState(() => _shown++);
+        _reveal();
+        _scrollToEnd();
+      });
     _textFocus.addListener(() => setState(() {}));
     c.addListener(_update);
+    _scroll.addListener(_watchScroll);
   }
+
+  /// Back at the bottom: the "Back to brief" button goes.
+  void _watchScroll() {
+    if (!_awayFromBrief || !_scroll.hasClients) return;
+    final p = _scroll.position;
+    if (p.pixels >= p.maxScrollExtent - 24 && !_jumping) {
+      setState(() => _awayFromBrief = false);
+    }
+  }
+
+  bool _jumping = false;
+
+  /// The brief's must-visit Change: back to the spots list, if there is one.
+  Future<void> _changeSpots() async {
+    final index = c.messages.take(_shown).toList().lastIndexWhere(
+        (m) => m.type == ChatMessageType.spots && m.spots.isNotEmpty);
+    if (!c.isFree || index < 0 || !_scroll.hasClients) {
+      c.editField('must_visit');
+      return;
+    }
+    final message = c.messages[index];
+    final key = _spotKeys.putIfAbsent(message, GlobalKey.new);
+    final still = MediaQuery.of(context).disableAnimations;
+    setState(() {
+      _awayFromBrief = true;
+      _countWhenAway = c.messages.length;
+      _jumping = true;
+    });
+    // The list builds lazily: an older message may need a jump near it first.
+    if (key.currentContext == null) {
+      final p = _scroll.position;
+      _scroll.jumpTo((p.maxScrollExtent * index / c.messages.length)
+          .clamp(0.0, p.maxScrollExtent));
+      await WidgetsBinding.instance.endOfFrame;
+    }
+    if (!mounted) return;
+    const glide = Duration(milliseconds: 420);
+    final target = key.currentContext;
+    if (target != null && target.mounted) {
+      Scrollable.ensureVisible(target,
+          alignment: .08,
+          duration: still ? Duration.zero : glide,
+          curve: Curves.easeOutCubic);
+    }
+    // Lit while it glides into view and a moment after.
+    _litTimer?.cancel();
+    setState(() => _lit = message);
+    _litTimer = Timer(glide + const Duration(milliseconds: 1500), () {
+      if (mounted) setState(() => _lit = null);
+    });
+    Timer(glide + const Duration(milliseconds: 60), () => _jumping = false);
+  }
+
+  void _backToBrief() {
+    setState(() => _awayFromBrief = false);
+    _scrollToEnd();
+  }
+
+  /// Shows new messages: the traveller's at once, and Lemon's first reply
+  /// to them at once (her typing dots already ran); each further message of
+  /// hers waits its pause.
+  void _reveal() {
+    final all = c.messages;
+    if (_shown > all.length) _shown = all.length;
+    while (_shown < all.length) {
+      final next = all[_shown];
+      final afterTraveller =
+          _shown == 0 || all[_shown - 1].sender == ChatSender.user;
+      if (next.sender == ChatSender.user || afterTraveller) {
+        _shown++;
+        continue;
+      }
+      if (!_pace.isAnimating) {
+        _pace.duration = LemonChatPanel.paceFor(all[_shown - 1].text);
+        _pace.forward(from: 0);
+      }
+      return;
+    }
+  }
+
+  // Each message's key, so the scroll can find the top of Lemon's newest.
+  final Map<ChatMessage, GlobalKey> _messageKeys = {};
+
+  // The traveller scrolled up by hand to read: Lemon's new messages don't
+  // pull them down; their own next message does (DECISIONS 085).
+  bool _readingUp = false;
+
+  bool _watchUserScroll(UserScrollNotification note) {
+    if (note.direction == ScrollDirection.idle && _scroll.hasClients) {
+      final p = _scroll.position;
+      _readingUp = p.pixels < p.maxScrollExtent - 48;
+    }
+    return false;
+  }
+
+  /// Brings new messages into view, but never past the top of Lemon's
+  /// newest message, so a long one or a run of them can be read from the
+  /// start (DECISIONS 085).
+  void _scrollToEnd() => WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_scroll.hasClients) return;
+        final shown = c.messages.take(_shown).toList();
+        final lemonLast =
+            shown.isNotEmpty && shown.last.sender == ChatSender.bot;
+        if (!lemonLast) _readingUp = false;
+        if (lemonLast && _readingUp) return;
+        final p = _scroll.position;
+        var target = p.maxScrollExtent;
+        final box = lemonLast ? _messageKeys[shown.last]?.currentContext : null;
+        final object = box?.findRenderObject();
+        if (object != null && object.attached) {
+          final top = RenderAbstractViewport.of(object)
+                  .getOffsetToReveal(object, 0)
+                  .offset -
+              8;
+          target = math.min(target, math.max(top, p.pixels));
+        }
+        if ((target - p.pixels).abs() < 1) return;
+        _scroll.animateTo(target,
+            duration: const Duration(milliseconds: 180), curve: Curves.easeOut);
+      });
 
   @override
   void dispose() {
+    _litTimer?.cancel();
+    _pace.dispose();
     c.removeListener(_update);
     _text.dispose();
     _travelers.dispose();
@@ -72,17 +233,20 @@ class _LemonChatPanelState extends State<LemonChatPanel> {
   void _update() {
     if (_lastField != c.controlField) {
       _lastField = c.controlField;
+      _controlSpotCount = LemonChatController.spotBatch;
       _other.text = c.otherInterests;
       _travelers.text = '${c.travelers ?? 1}';
       _travelerError = null;
     }
-    setState(() {});
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _scroll.hasClients) {
-        _scroll.animateTo(_scroll.position.maxScrollExtent,
-            duration: const Duration(milliseconds: 180), curve: Curves.easeOut);
-      }
-    });
+    // Browsing the spots list from the brief: a tap there stays put; a new
+    // message brings the chat back down.
+    if (_awayFromBrief && c.messages.length == _countWhenAway) {
+      setState(_reveal);
+      return;
+    }
+    _awayFromBrief = false;
+    setState(_reveal);
+    _scrollToEnd();
   }
 
   void _send() {
@@ -161,7 +325,7 @@ class _LemonChatPanelState extends State<LemonChatPanel> {
   /// (DECISIONS 080): her avatar shows beside the last one in a row.
   bool _botAt(int i) =>
       i >= 0 &&
-      i < c.messages.length &&
+      i < _shown &&
       c.messages[i].sender == ChatSender.bot &&
       c.messages[i].photos.isEmpty;
 
@@ -172,7 +336,7 @@ class _LemonChatPanelState extends State<LemonChatPanel> {
   /// dots or a control below count as the next thing, so the avatar moves
   /// on to them.
   bool _lastOfRun(int i) =>
-      !_botAt(i + 1) && !(i == c.messages.length - 1 && c.isBusy);
+      !_botAt(i + 1) && !(i == _shown - 1 && (c.isBusy || _pacing));
 
   @override
   Widget build(BuildContext context) => DecoratedBox(
@@ -190,148 +354,204 @@ class _LemonChatPanelState extends State<LemonChatPanel> {
         clipBehavior: Clip.antiAlias,
         child: Stack(fit: StackFit.expand, children: [
           Column(children: [
-            // A quiet white header: Lemon, what she is, and word buttons
-            // (DECISIONS 080).
+            // A flat lemon-sand header, no gradient (DECISIONS 081, colour
+            // 085): Lemon, what she is, and the gear and close icons.
             Container(
+                key: const ValueKey('chat-header'),
                 padding: EdgeInsets.fromLTRB(
-                    widget.onResize == null ? 16 : 30, 12, 12, 12),
-                decoration: const BoxDecoration(
-                  color: AppTheme.surface,
-                  border:
-                      Border(bottom: BorderSide(color: AppTheme.chatDivider)),
-                ),
-                // Lemon on the left, the word buttons on the right; on a
-                // narrow screen or with large text the buttons move under her
-                // name instead of squeezing it.
-                child: Wrap(
-                    alignment: WrapAlignment.spaceBetween,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    runSpacing: 8,
-                    spacing: 8,
-                    children: [
-                      const Row(mainAxisSize: MainAxisSize.min, children: [
-                        LemonAvatarImage(radius: 20),
-                        SizedBox(width: 12),
-                        Flexible(
-                            child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                              Text('Lemon.ai',
-                                  style: TextStyle(
-                                      color: Color(0xFF2B3A4E),
-                                      fontFamily: AppTheme.buttonFont,
-                                      fontSize: 16.5,
-                                      height: 1.2,
-                                      fontWeight: FontWeight.w700)),
-                              SizedBox(height: 2),
-                              Row(mainAxisSize: MainAxisSize.min, children: [
-                                _OnlineDot(),
-                                SizedBox(width: 6),
-                                // 5.1:1 on white.
-                                Flexible(
-                                    child: Text('Travel planner',
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                            color: Color(0xFF5F6E80),
-                                            fontSize: 12.5,
-                                            fontWeight: FontWeight.w500))),
-                              ]),
-                            ])),
-                      ]),
-                      Wrap(spacing: 6, runSpacing: 6, children: [
-                        _SettingsMenu(controller: c),
-                        _QuietButton(
-                            label: 'Minimise', onPressed: widget.onClose),
-                      ]),
-                    ])),
+                    widget.onResize == null ? 16 : 30, 14, 12, 12),
+                color: AppTheme.chatHeader,
+                // Lemon on the left, the icon buttons on the right, as before
+                // 080; her name takes the spare width and ellipsizes.
+                child: Row(children: [
+                  const Expanded(
+                      child: Row(children: [
+                    LemonAvatarImage(radius: 25),
+                    SizedBox(width: 12),
+                    Flexible(
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                          Text('Lemon.ai',
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  color: Color(0xFF2B3A4E),
+                                  fontFamily: AppTheme.buttonFont,
+                                  fontSize: 19,
+                                  height: 1.2,
+                                  fontWeight: FontWeight.w700)),
+                          SizedBox(height: 3),
+                          Row(mainAxisSize: MainAxisSize.min, children: [
+                            _OnlineDot(),
+                            SizedBox(width: 7),
+                            // Outfit bold, so it never falls back to a thin
+                            // default font (DECISIONS 085); sorbetInk on the
+                            // lemon-sand header (6.8:1).
+                            Flexible(
+                                child: Text('Your personal travel planner',
+                                    overflow: TextOverflow.ellipsis,
+                                    maxLines: 1,
+                                    style: TextStyle(
+                                        color: AppTheme.sorbetInk,
+                                        fontFamily: AppTheme.buttonFont,
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w700))),
+                          ]),
+                        ])),
+                  ])),
+                  const SizedBox(width: 8),
+                  // Icon buttons, as before the restyle (2026-12-08).
+                  Row(mainAxisSize: MainAxisSize.min, children: [
+                    _SettingsMenu(controller: c),
+                    const SizedBox(width: 6),
+                    IconButton(
+                        onPressed: widget.onClose,
+                        tooltip: 'Close assistant',
+                        style: IconButton.styleFrom(
+                            backgroundColor:
+                                AppTheme.surface.withValues(alpha: 0.7)),
+                        icon: const Icon(Icons.close_rounded,
+                            size: 24, color: AppTheme.textPrimary)),
+                  ]),
+                ])),
+            // The progress strip carries the band's edge; without it the
+            // header does.
+            if (c.phase != ChatPhase.chatting)
+              const Divider(
+                  height: 1, thickness: 1, color: AppTheme.sandBorder),
             if (c.phase == ChatPhase.chatting)
               _StepProgress(steps: _progressSteps(), current: _progressNow()),
             Expanded(
+                child: Stack(children: [
+              Positioned.fill(
                 child: ChatWallpaper(
-                    child: ListView(
-                        controller: _scroll,
-                        padding: const EdgeInsets.fromLTRB(14, 12, 14, 16),
-                        children: [
-                  for (final (i, message) in c.messages.indexed)
-                    RiseIn(
-                        key: ObjectKey(message),
-                        play: i >= _seen,
-                        origin: message.sender == ChatSender.bot
-                            ? Alignment.topLeft
-                            : Alignment.bottomRight,
-                        child: switch (message.type) {
-                          _ when message.photos.isNotEmpty =>
-                            _photoMessage(message),
-                          ChatMessageType.media => _mediaMessage(message, i),
-                          ChatMessageType.spots => _spotMessage(message, i),
-                          ChatMessageType.editPreview =>
-                            _previewMessage(message, i),
-                          _ => ChatBubbleWidget(
-                              message: message,
-                              showAvatar: _lastOfRun(i),
-                              grouped: _sameSenderBefore(i),
-                              onQuickReply: c.handleQuickReply,
-                              onPickDate: (_) => _pickDates()),
-                        }),
-                  if (c.findingSpots && !c.isBusy)
-                    const Padding(
-                        padding: EdgeInsets.only(top: 6),
-                        child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: TypingDots(
-                                label: 'Lemon is finding popular spots…'))),
-                  if (c.isBusy)
-                    RiseIn(
-                        key: ValueKey(c.phase),
-                        child: c.phase == ChatPhase.generating
-                            ? const PlanningCard()
-                            : Align(
-                                alignment: Alignment.centerLeft,
-                                child: TypingDots(
-                                    label: c.busyLabel ??
-                                        (c.phase == ChatPhase.done
-                                            ? 'Lemon is reading your message…'
-                                            : c.isFree
-                                                ? 'Lemon is reading your trip…'
-                                                : 'Lemon is finding your destination…')))),
-                  if (c.error != null)
-                    Container(
-                        padding: const EdgeInsets.all(14),
-                        margin: const EdgeInsets.only(top: 12),
-                        decoration: BoxDecoration(
-                            color: const Color(0xFFFFF0E9),
-                            borderRadius: BorderRadius.circular(12)),
-                        child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                    child: NotificationListener<UserScrollNotification>(
+                        onNotification: _watchUserScroll,
+                        child: ListView(
+                            controller: _scroll,
+                            padding: const EdgeInsets.fromLTRB(14, 12, 14, 16),
                             children: [
-                              Text(c.error!),
-                              const SizedBox(height: 12),
-                              ..._spaced([
-                                _primaryAction(
-                                    'Retry', c.isBusy ? null : c.retry),
-                                if (c.canRetryEdit)
-                                  _secondaryAction('Keep my plan as it is',
-                                      c.isBusy ? null : c.dismissError)
-                                else
-                                  _secondaryAction(
-                                      c.canRetryPlan
-                                          ? 'Edit trip details'
-                                          : 'Change destination',
-                                      c.isBusy
-                                          ? null
-                                          : () => c.editField(c.canRetryPlan
-                                              ? 'confirm'
-                                              : 'destination')),
-                              ]),
-                            ])),
-                  if (!c.isBusy && c.error == null)
-                    RiseIn(
-                        key: ValueKey(
-                            'controls-${c.controlField}-${c.switchOffer}-${c.destinationOptions.length}'),
-                        delay: const Duration(milliseconds: 120),
-                        child: _controlsCard(_controls())),
-                ]))),
+                              for (final (i, message)
+                                  in c.messages.take(_shown).indexed)
+                                RiseIn(
+                                    key: _messageKeys.putIfAbsent(
+                                        message, GlobalKey.new),
+                                    play: i >= _seen,
+                                    origin: message.sender == ChatSender.bot
+                                        // From the bubble's tail corner (DECISIONS 083).
+                                        ? Alignment.bottomLeft
+                                        : Alignment.bottomRight,
+                                    pop: true,
+                                    child: switch (message.type) {
+                                      _ when message.photos.isNotEmpty =>
+                                        _photoMessage(message),
+                                      ChatMessageType.media =>
+                                        _mediaMessage(message, i),
+                                      ChatMessageType.spots =>
+                                        _litSpots(message, i),
+                                      ChatMessageType.editPreview =>
+                                        _previewMessage(message, i),
+                                      _ => ChatBubbleWidget(
+                                          message: message,
+                                          showAvatar: _lastOfRun(i),
+                                          grouped: _sameSenderBefore(i),
+                                          onQuickReply: c.handleQuickReply,
+                                          onPickDate: (_) => _pickDates()),
+                                    }),
+                              // Lemon "typing" her next message (DECISIONS 082).
+                              if (_pacing && !c.isBusy)
+                                const Padding(
+                                    padding: EdgeInsets.only(top: 6),
+                                    child: Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: TypingDots(
+                                            label: 'Lemon is typing…'))),
+                              if (c.findingSpots && !c.isBusy && !_pacing)
+                                const Padding(
+                                    padding: EdgeInsets.only(top: 6),
+                                    child: Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: TypingDots(
+                                            label:
+                                                'Lemon is finding popular spots…'))),
+                              if (c.isBusy)
+                                RiseIn(
+                                    key: ValueKey(c.phase),
+                                    child: c.phase == ChatPhase.generating
+                                        ? const PlanningCard()
+                                        : Align(
+                                            alignment: Alignment.centerLeft,
+                                            child: TypingDots(
+                                                label: c.busyLabel ??
+                                                    (c.phase == ChatPhase.done
+                                                        ? 'Lemon is reading your message…'
+                                                        : c.isFree
+                                                            ? 'Lemon is reading your trip…'
+                                                            : 'Lemon is finding your destination…')))),
+                              if (c.error != null)
+                                Container(
+                                    padding: const EdgeInsets.all(14),
+                                    margin: const EdgeInsets.only(top: 12),
+                                    decoration: BoxDecoration(
+                                        color: const Color(0xFFFFF0E9),
+                                        borderRadius:
+                                            BorderRadius.circular(12)),
+                                    child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(c.error!),
+                                          const SizedBox(height: 12),
+                                          ..._spaced([
+                                            _primaryAction('Retry',
+                                                c.isBusy ? null : c.retry),
+                                            if (c.canRetryEdit)
+                                              _secondaryAction(
+                                                  'Keep my plan as it is',
+                                                  c.isBusy
+                                                      ? null
+                                                      : c.dismissError)
+                                            else
+                                              _secondaryAction(
+                                                  c.canRetryPlan
+                                                      ? 'Edit trip details'
+                                                      : 'Change destination',
+                                                  c.isBusy
+                                                      ? null
+                                                      : () => c.editField(
+                                                          c.canRetryPlan
+                                                              ? 'confirm'
+                                                              : 'destination')),
+                                          ]),
+                                        ])),
+                              // The step's controls wait for her last message.
+                              if (!c.isBusy && c.error == null && !_pacing)
+                                RiseIn(
+                                    key: ValueKey(
+                                        'controls-${c.controlField}-${c.switchOffer}-${c.destinationOptions.length}'),
+                                    delay: const Duration(milliseconds: 120),
+                                    child: _controlsCard(_controls())),
+                            ]))),
+              ),
+              // Back down to the brief after Change (DECISIONS 084).
+              if (_awayFromBrief)
+                Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 14,
+                    child: Center(
+                        child: ElevatedButton(
+                            onPressed: _backToBrief,
+                            style: ElevatedButton.styleFrom(
+                                minimumSize: const Size(48, 44),
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 20, vertical: 11),
+                                shape: const StadiumBorder(),
+                                elevation: 4,
+                                textStyle: AppTheme.buttonText(size: 14.5)),
+                            child: const Text('Back to brief')))),
+            ])),
             if (c.showsChatBox) _chatBox(),
           ]),
           if (widget.onResize != null)
@@ -449,15 +669,17 @@ class _LemonChatPanelState extends State<LemonChatPanel> {
                         offset: const Offset(0, 2)),
                   ]),
               child: Row(children: [
-                // Words only (DECISIONS 080).
-                Semantics(
-                    label: 'Add photos, up to ${LemonChatController.maxPhotos}',
-                    button: true,
-                    excludeSemantics: true,
-                    child: _QuietButton(
-                        label: 'Add photos',
-                        onPressed: canAddPhoto ? _pickPhotos : null)),
-                const SizedBox(width: 8),
+                IconButton(
+                    onPressed: canAddPhoto ? _pickPhotos : null,
+                    tooltip:
+                        'Add photos (up to ${LemonChatController.maxPhotos})',
+                    style: IconButton.styleFrom(
+                        foregroundColor: AppTheme.primary,
+                        fixedSize: const Size(40, 40),
+                        minimumSize: const Size(40, 40)),
+                    icon: const Icon(Icons.add_photo_alternate_outlined,
+                        size: 22)),
+                const SizedBox(width: 2),
                 Expanded(
                     child: CallbackShortcuts(
                         bindings: {
@@ -490,32 +712,31 @@ class _LemonChatPanelState extends State<LemonChatPanel> {
                                   const EdgeInsets.symmetric(vertical: 10),
                               counterText: '',
                               semanticCounterText: '',
-                              hintText: c.phase == ChatPhase.done
-                                  ? 'Try “make day 2 more relaxed”'
-                                  : c.controlField == 'hotel'
-                                      ? 'Your hotel, like “Lotte Hotel, Myeongdong”'
-                                      : c.isFree
-                                          ? 'Try “5 days in Kyoto from Dec 3, two of us”'
-                                          : 'Try Kyoto, or a beach trip in Bali'),
+                              // One quiet placeholder (2026-12-08), with the
+                              // step's example in it (DECISIONS 085).
+                              hintText: c.inputHint,
+                              hintMaxLines: 1,
+                              hintStyle: const TextStyle(
+                                  color: AppTheme.chatHint,
+                                  fontWeight: FontWeight.w500)),
                         )))),
                 const SizedBox(width: 6),
-                ElevatedButton(
+                IconButton(
                     // An empty box sends nothing (see _send).
                     onPressed: canSend ? _send : null,
-                    style: ElevatedButton.styleFrom(
+                    tooltip: 'Send message',
+                    style: IconButton.styleFrom(
                             backgroundColor: AppTheme.cta,
                             foregroundColor: AppTheme.ctaInk,
                             disabledBackgroundColor: AppTheme.ctaSoft,
-                            disabledForegroundColor: AppTheme.textSecondary,
+                            disabledForegroundColor: AppTheme.fieldBorder,
                             shadowColor: AppTheme.ctaShadow,
-                            minimumSize: const Size(64, 40),
-                            padding: const EdgeInsets.symmetric(horizontal: 18),
-                            shape: const StadiumBorder(),
-                            textStyle: AppTheme.buttonText(size: 14.5))
+                            fixedSize: const Size(40, 40),
+                            minimumSize: const Size(40, 40))
                         .copyWith(
                             elevation:
                                 AppTheme.solidElevation(rest: 2, hover: 4)),
-                    child: const Text('Send')),
+                    icon: const Icon(Icons.arrow_upward_rounded, size: 21)),
               ])),
         ]));
   }
@@ -926,8 +1147,10 @@ class _LemonChatPanelState extends State<LemonChatPanel> {
           if (c.swappingUnfound) ...[
             if (c.spots.isNotEmpty) ...[
               const SizedBox(height: 12),
-              _spotPills(c.spots, all: true),
+              ..._controlSpots(),
             ],
+            const SizedBox(height: 14),
+            _secondaryAction('Continue without it', c.continueWithoutUnfound),
             Padding(
                 padding: const EdgeInsets.only(top: 12),
                 child: Text(
@@ -937,8 +1160,6 @@ class _LemonChatPanelState extends State<LemonChatPanel> {
                     style: const TextStyle(
                         fontFamily: AppTheme.chatFont,
                         color: AppTheme.textSecondary))),
-            const SizedBox(height: 14),
-            _secondaryAction('Continue without it', c.continueWithoutUnfound),
           ] else ...[
             const SizedBox(height: 14),
             ..._spaced([
@@ -980,11 +1201,14 @@ class _LemonChatPanelState extends State<LemonChatPanel> {
               'Let Lemon pick', c.isBusy ? null : c.leaveHotelToLemon),
         ];
       case 'must_visit':
-        final guided = !c.isFree && c.nextField == 'must_visit';
+        // The step itself (guided, or free text since DECISIONS 084); in
+        // free text, a brief item opened by hand is not the step.
+        final guided = c.nextField == 'must_visit' &&
+            (!c.isFree || c.editingField == null);
         return [
           if (!guided && c.spots.isNotEmpty) ...[
             const SizedBox(height: 12),
-            _spotPills(c.spots, all: true),
+            ..._controlSpots(),
           ],
           if (!guided && c.spots.isEmpty)
             Padding(
@@ -1084,6 +1308,7 @@ class _LemonChatPanelState extends State<LemonChatPanel> {
                           children: [
                             Text(item.$2,
                                 style: const TextStyle(
+                                    fontFamily: AppTheme.buttonFont,
                                     fontSize: 12,
                                     color: AppTheme.textSecondary)),
                             if (_briefTag(item.$1) case final tag?)
@@ -1110,9 +1335,13 @@ class _LemonChatPanelState extends State<LemonChatPanel> {
                                                       c.removeMustVisit(place)),
                                       ]))
                             else
+                              // Outfit, not the wide inherited font that
+                              // spread the dates out (DECISIONS 085).
                               Text(item.$3,
                                   style: const TextStyle(
+                                      fontFamily: AppTheme.buttonFont,
                                       color: AppTheme.textPrimary,
+                                      fontSize: 15,
                                       fontWeight: FontWeight.w600)),
                             // Only when other places share the name (DECISIONS 068).
                             if (item.$1 == 'destination' &&
@@ -1144,16 +1373,18 @@ class _LemonChatPanelState extends State<LemonChatPanel> {
                     child: _QuietButton(
                         label: 'Change',
                         small: true,
-                        onPressed: () => c.editField(item.$1))),
+                        onPressed: item.$1 == 'must_visit'
+                            ? _changeSpots
+                            : () => c.editField(item.$1))),
               ])),
       ]));
 
   /// Lemon's popular spots as tappable pills; a tap adds or removes a
   /// must-visit (DECISIONS 069).
-  Widget _spotPills(List<PopularSpot> spots, {required bool all}) {
+  Widget _spotPills(List<PopularSpot> spots) {
     final active = !c.isBusy && c.phase == ChatPhase.chatting;
     return Wrap(spacing: 8, runSpacing: 8, children: [
-      for (final spot in all ? spots : spots.take(10))
+      for (final spot in spots)
         InterestPill(
             label: spot.name,
             selected: c.isMustVisit(spot),
@@ -1161,8 +1392,60 @@ class _LemonChatPanelState extends State<LemonChatPanel> {
     ]);
   }
 
+  /// The spots under a control (a swap, the brief's must-visit item), a
+  /// batch at a time like Lemon's messages (DECISIONS 085).
+  List<Widget> _controlSpots() {
+    final shown = c.spots.take(_controlSpotCount).toList();
+    return [
+      _spotPills(shown),
+      if (shown.length < c.spots.length)
+        _moreSpotsButton(() =>
+            setState(() => _controlSpotCount += LemonChatController.spotBatch)),
+    ];
+  }
+
+  /// "Show me more": a small outlined pill under a batch of spots.
+  Widget _moreSpotsButton(VoidCallback? onPressed) => Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: OutlinedButton(
+          key: const ValueKey('show-more-spots'),
+          onPressed: onPressed,
+          style: OutlinedButton.styleFrom(
+              minimumSize: const Size(48, 40),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              shape: const StadiumBorder(),
+              textStyle:
+                  AppTheme.buttonText(size: 13.5, weight: FontWeight.w700)),
+          child: const Text('Show me more')));
+
+  /// A spots message, keyed so Change can find it, lit for a moment after.
+  Widget _litSpots(ChatMessage message, int index) {
+    final lit = identical(_lit, message);
+    return AnimatedContainer(
+        key: _spotKeys.putIfAbsent(message, GlobalKey.new),
+        duration: MediaQuery.of(context).disableAnimations
+            ? Duration.zero
+            : const Duration(milliseconds: 300),
+        padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
+        decoration: BoxDecoration(
+            color: lit
+                ? AppTheme.accentLemon.withValues(alpha: .28)
+                : AppTheme.accentLemon.withValues(alpha: 0),
+            borderRadius: BorderRadius.circular(16)),
+        child: Semantics(
+            container: true,
+            liveRegion: lit,
+            label: lit ? 'Popular spots. Tap to add or remove.' : null,
+            child: _spotMessage(message, index)));
+  }
+
   Widget _spotMessage(ChatMessage message, int index) {
-    final all = _allSpots.contains(message) || message.spots.length <= 10;
+    // Only the latest batch offers more (DECISIONS 085).
+    final latest = c.messages.take(_shown).lastWhere(
+            (m) => m.type == ChatMessageType.spots,
+            orElse: () => message) ==
+        message;
+    final more = latest && c.hasMoreSpots && c.phase == ChatPhase.chatting;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       ChatBubbleWidget(
           message: ChatMessage.text(ChatSender.bot, message.text ?? ''),
@@ -1175,14 +1458,8 @@ class _LemonChatPanelState extends State<LemonChatPanel> {
               left: ChatBubbleWidget.avatarSpace, top: 6, bottom: 4),
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            _spotPills(message.spots, all: all),
-            if (!all)
-              TextButton(
-                  onPressed: () => setState(() => _allSpots.add(message)),
-                  style: TextButton.styleFrom(
-                      textStyle: AppTheme.buttonText(
-                          size: 13.5, weight: FontWeight.w700)),
-                  child: Text('Show ${message.spots.length - 10} more')),
+            _spotPills(message.spots),
+            if (more) _moreSpotsButton(c.isBusy ? null : c.moreSpots),
           ])),
     ]);
   }
@@ -1451,8 +1728,11 @@ class _SettingsMenu extends StatelessWidget {
         enabled: !c.isBusy,
         onSelected: c.setMode,
         position: PopupMenuPosition.under,
-        // Words only (DECISIONS 080); the popup button's own tap target.
-        child: const _QuietLabel('Settings'),
+        // The gear is back (2026-12-08).
+        style: IconButton.styleFrom(
+            backgroundColor: AppTheme.surface.withValues(alpha: 0.7)),
+        icon: const Icon(Icons.settings_outlined,
+            size: 24, color: AppTheme.textPrimary),
         itemBuilder: (_) => [
               const PopupMenuItem<ChatMode>(
                   enabled: false,
@@ -1513,9 +1793,10 @@ class _StepProgress extends StatelessWidget {
       excludeSemantics: true,
       child: Container(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+        // Part of the sorbet header band (DECISIONS 081).
         decoration: const BoxDecoration(
-            color: AppTheme.surface,
-            border: Border(bottom: BorderSide(color: AppTheme.chatDivider))),
+            color: AppTheme.sorbet,
+            border: Border(bottom: BorderSide(color: AppTheme.sandBorder))),
         child:
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(children: [
@@ -1553,8 +1834,8 @@ class _StepProgress extends StatelessWidget {
   }
 }
 
-/// A small soft-grey word button: the header's Minimise, Add photos, the
-/// brief's Change and Remove (DECISIONS 080).
+/// A small soft-grey word button: the brief's Change and Remove
+/// (DECISIONS 080). The header and typing bar use icons again (2026-12-08).
 class _QuietButton extends StatelessWidget {
   final String label;
   final VoidCallback? onPressed;
@@ -1577,29 +1858,12 @@ class _QuietButton extends StatelessWidget {
       child: Text(label));
 }
 
-/// The same look for a widget that brings its own tap (the Settings menu).
-class _QuietLabel extends StatelessWidget {
-  final String text;
-  const _QuietLabel(this.text);
-  @override
-  Widget build(BuildContext context) => Container(
-      height: 36,
-      padding: const EdgeInsets.symmetric(horizontal: 14),
-      decoration: const ShapeDecoration(
-          color: AppTheme.quietButton, shape: StadiumBorder()),
-      child: Center(
-          widthFactor: 1,
-          child: Text(text,
-              style: AppTheme.buttonText(size: 13.5, weight: FontWeight.w700)
-                  .copyWith(color: AppTheme.ctaInk))));
-}
-
 class _OnlineDot extends StatelessWidget {
   const _OnlineDot();
   @override
   Widget build(BuildContext context) => Container(
-      width: 8,
-      height: 8,
+      width: 10,
+      height: 10,
       decoration: BoxDecoration(
           color: AppTheme.success,
           shape: BoxShape.circle,

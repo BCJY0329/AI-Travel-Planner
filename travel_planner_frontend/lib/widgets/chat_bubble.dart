@@ -157,9 +157,15 @@ class ChatBubbleWidget extends StatelessWidget {
     }
   }
 
+  /// Space above a bubble (DECISIONS 085, the user found them too close):
+  /// 14 px when the sender changes, 6 px within one sender's run.
+  static const gapNewSender = 14.0;
+  static const gapSameSender = 6.0;
+
   Widget _row(bool isBot, Widget bubble) {
     return Padding(
-      padding: EdgeInsets.only(top: grouped ? 3 : 8, bottom: 1),
+      padding: EdgeInsets.only(
+          top: grouped ? gapSameSender : gapNewSender, bottom: 1),
       child: Row(
         mainAxisAlignment:
             isBot ? MainAxisAlignment.start : MainAxisAlignment.end,
