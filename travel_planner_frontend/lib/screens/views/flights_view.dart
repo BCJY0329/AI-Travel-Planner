@@ -529,10 +529,13 @@ class _FlightsViewState extends State<FlightsView> {
               excludeSemantics: true,
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 Text(r['fromCity']!),
-                const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 5),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 5),
                   child: Icon(Icons.arrow_forward_rounded,
-                      size: 14, color: AppTheme.textSecondary),
+                      size: 14,
+                      color: isSelected
+                          ? Colors.white
+                          : AppTheme.textSecondary),
                 ),
                 Text(r['toCity']!),
               ]),
@@ -540,7 +543,7 @@ class _FlightsViewState extends State<FlightsView> {
             selected: isSelected,
             showCheckmark: false,
             labelStyle: TextStyle(
-              color: AppTheme.textPrimary,
+              color: AppTheme.chipInk,
               fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
               fontSize: 13,
             ),

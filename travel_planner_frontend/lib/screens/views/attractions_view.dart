@@ -1,6 +1,7 @@
 import '../../widgets/map_action.dart';
 import 'package:flutter/material.dart';
 import '../../config/app_theme.dart';
+import '../../widgets/press_feedback.dart';
 import '../../config/discover_content.dart';
 import '../../models/travel_models.dart';
 import '../../services/place_photos.dart';
@@ -191,13 +192,15 @@ class _AttractionsViewState extends State<AttractionsView> {
             decoration: const InputDecoration.collapsed(
                 hintText: 'e.g. Paris, Tokyo, Rome'),
             onSubmitted: (_) => _search()));
-    final button = ElevatedButton.icon(
+    final button = PressFeedback(
+        enabled: !_isLoading,
+        child: ElevatedButton.icon(
         onPressed: _isLoading ? null : _search,
         icon: const Icon(Icons.explore_outlined, size: 20),
         label: const Text('Discover Attractions'),
         style: ElevatedButton.styleFrom(
             padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 22),
-            textStyle: AppTheme.buttonText(size: 16)));
+            textStyle: AppTheme.buttonText(size: 16))));
     return LayoutBuilder(builder: (context, box) {
       if (searchRowFits(context, box.maxWidth, 600)) {
         return Row(children: [
@@ -227,12 +230,15 @@ class _AttractionsViewState extends State<AttractionsView> {
           label: Text.rich(TextSpan(text: cat, children: [
             TextSpan(
                 text: '  $count',
-                style: const TextStyle(color: AppTheme.textSecondary)),
+                style: TextStyle(
+                    color: isSelected
+                        ? AppTheme.chipNote.resolve({WidgetState.selected})
+                        : AppTheme.textSecondary)),
           ])),
           selected: isSelected,
           showCheckmark: false,
           labelStyle: TextStyle(
-            color: AppTheme.textPrimary,
+            color: AppTheme.chipInk,
             fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
             fontSize: 14,
           ),

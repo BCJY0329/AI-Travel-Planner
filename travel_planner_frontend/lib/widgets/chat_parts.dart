@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../config/app_theme.dart';
 import 'lemon_avatar_image.dart';
 import 'lemon_motion.dart';
+import 'press_feedback.dart';
 
 // Lemon.ai chat polish (DECISIONS 057): messages rise in, typing dots, the
 // planning card and the option pills. Every animation is skipped when the
@@ -423,7 +424,7 @@ class _OptionPillState extends State<OptionPill> {
 }
 
 /// A small multi-choice pill (interests, popular spots): words only
-/// (DECISIONS 080). Picked pills fill sky blue and turn bold.
+/// (DECISIONS 080). Picked pills turn navy with bold white words (089).
 class InterestPill extends StatefulWidget {
   final String label;
   final bool selected;
@@ -460,13 +461,13 @@ class _InterestPillState extends State<InterestPill> {
                       offset: const Offset(0, 1))
                 ]),
             child: Material(
-                color: on ? AppTheme.cta : AppTheme.surface,
+                color: on ? AppTheme.mainButton : AppTheme.surface,
                 shape: StadiumBorder(
                     side: _focus && AppTheme.showFocus
                         ? AppTheme.focusSide
                         : BorderSide(
                             color: on
-                                ? AppTheme.ctaEdge
+                                ? AppTheme.mainButton
                                 : _hover
                                     ? AppTheme.skyBlue
                                     : const Color(0xFFD6DEE8),
@@ -495,7 +496,36 @@ class _InterestPillState extends State<InterestPill> {
                                                 : FontWeight.w600)
                                         .copyWith(
                                             color: on
-                                                ? AppTheme.ctaInk
+                                                ? Colors.white
                                                 : AppTheme.textPrimary)))))))));
   }
+}
+
+/// One of Lemon's suggested replies (DECISIONS 088): a soft pale-blue pill
+/// with navy words under her latest question, like a chat app's quick
+/// replies. Tapping it sends the words as the traveller's own message.
+/// Words only, a shade deeper on hover and another on press.
+class SuggestedReply extends StatelessWidget {
+  final String label;
+  final VoidCallback onPressed;
+  const SuggestedReply(
+      {super.key, required this.label, required this.onPressed});
+
+  @override
+  Widget build(BuildContext context) => PressFeedback(
+      child: TextButton(
+          onPressed: onPressed,
+          style: TextButton.styleFrom(
+                  foregroundColor: AppTheme.ctaInk,
+                  minimumSize: const Size(48, 40),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+                  shape: const StadiumBorder(),
+                  textStyle:
+                      AppTheme.buttonText(size: 14.5, weight: FontWeight.w700))
+              .copyWith(
+                  backgroundColor: AppTheme.partnerFill(),
+                  overlayColor: AppTheme.quietOverlay,
+                  side: AppTheme.focusOutline()),
+          child: Text(label)));
 }

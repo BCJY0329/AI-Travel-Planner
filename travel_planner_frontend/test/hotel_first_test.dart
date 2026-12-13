@@ -11,10 +11,11 @@ import 'package:travel_planner_frontend/screens/views/itinerary_view.dart';
 import 'package:travel_planner_frontend/services/chat_settings.dart';
 import 'package:travel_planner_frontend/services/travel_api_service.dart';
 import 'package:travel_planner_frontend/models/travel_models.dart';
+import 'package:travel_planner_frontend/widgets/chat_parts.dart';
 import 'package:travel_planner_frontend/widgets/lemon_chat_panel.dart';
 
 import 'lemon_free_mode_test.dart'
-    show QueueLemonApi, free, said, startIso, endIso;
+    show QueueLemonApi, free, said, startIso, endIso, noSpots;
 
 const lotte = TripHotel(
     name: 'Lotte Hotel Seoul',
@@ -108,8 +109,11 @@ void main() {
       await c.handleUserInput('Lotte Hotel');
       expect(api.hotelChecks, [('Lotte Hotel', 'Seoul, South Korea')]);
       expect(said(c, 'Found it! 🏨 Lotte Hotel Seoul'), isTrue);
+      // Then Lemon asks about places (DECISIONS 088), then the brief.
       expect((c.hotelChoice, c.tripHotel?.name, c.nextField),
-          ('own', 'Lotte Hotel Seoul', 'confirm'));
+          ('own', 'Lotte Hotel Seoul', 'must_visit'));
+      await noSpots(c);
+      expect(c.nextField, 'confirm');
       await c.confirmTrip();
       expect(api.planned!.hotel!.name, 'Lotte Hotel Seoul');
       expect(api.planned!.toJson()['hotel']['source'], 'user');
@@ -147,7 +151,9 @@ void main() {
         expect(said(c, 'Lotte World it is'), isFalse);
 
         await c.handleUserInput('you pick');
-        expect((c.hotelChoice, c.nextField), ('lemon', 'confirm'));
+        expect((c.hotelChoice, c.nextField), ('lemon', 'must_visit'));
+        await noSpots(c);
+        expect(c.nextField, 'confirm');
         await c.confirmTrip();
         expect(api.planned!.hotel, isNull);
         expect(api.planned!.toJson().containsKey('hotel'), isFalse);
@@ -165,15 +171,64 @@ void main() {
       expect((c.hotelChoice, c.nextField), (null, 'hotel'));
     });
 
-    test('"Let Lemon pick" answers the question and shows the brief', () async {
-      final api = HotelFirstApi()..replies.add(seoul());
+    test('"You pick" (tapped or typed) answers the question, then spots',
+        () async {
+      for (final tapped in [true, false]) {
+        final api = HotelFirstApi()..replies.add(seoul());
+        final c = free(api);
+        addTearDown(c.dispose);
+        await c.handleUserInput('Seoul from Dec 3 for 4 days');
+        expect(c.suggestedReplies, ['You pick']);
+        if (tapped) {
+          c.handleQuickReply('You pick');
+        } else {
+          await c.handleUserInput('you pick');
+        }
+        await pumpEventQueue();
+        expect(api.chats, 1); // answered on the device
+        expect((c.hotelChoice, c.nextField), ('lemon', 'must_visit'));
+        expect(said(c, "I'll pick a hotel near the places you want to see"),
+            isTrue);
+        expect(said(c, LemonChatController.spotsQuestion('Seoul, South Korea')),
+            isTrue);
+        await noSpots(c);
+        expect(c.nextField, 'confirm');
+      }
+    });
+
+    test('A hotel question passed over gets the default, asked once',
+        () async {
+      final api = HotelFirstApi()
+        ..replies.addAll([
+          seoul(),
+          LemonChatResult(
+              reply: 'Food, lovely!',
+              interests: ['Food'],
+              destination: 'Seoul',
+              destinationLabel: 'Seoul, South Korea',
+              destinationStatus: 'verified',
+              nextField: 'hotel'),
+          LemonChatResult(
+              reply: 'Two of you!', travelers: 2, nextField: 'confirm'),
+        ]);
       final c = free(api);
       addTearDown(c.dispose);
       await c.handleUserInput('Seoul from Dec 3 for 4 days');
-      c.leaveHotelToLemon();
-      expect((c.hotelChoice, c.nextField), ('lemon', 'confirm'));
-      expect(
-          said(c, "I'll pick a hotel near the places you want to see"), isTrue);
+      expect(c.nextField, 'hotel');
+      await c.handleUserInput('we love food');
+      expect(c.hotelChoice, 'lemon');
+      expect(c.isDefaulted('hotel'), isTrue);
+      expect(c.nextField, 'must_visit');
+      await noSpots(c);
+      expect(c.nextField, 'confirm');
+      expect(said(c, "my own pick of hotel"), isTrue);
+      await c.handleUserInput('there are 2 of us');
+      // The transcript carries the answer, before the latest turn.
+      final turns = api.histories.last;
+      final at = turns.indexWhere((t) => t.content == 'Hotel: you pick');
+      expect(at, isNonNegative);
+      expect(turns.last.content, 'there are 2 of us');
+      expect(at, lessThan(turns.length - 1));
     });
 
     test('The brief\'s hotel row checks a typed hotel; a new place clears it',
@@ -193,6 +248,8 @@ void main() {
       addTearDown(c.dispose);
       await c
           .handleUserInput('Seoul from Dec 3 for 4 days, you pick the hotel');
+      expect(c.nextField, 'must_visit');
+      await noSpots(c);
       expect(c.nextField, 'confirm');
       c.editField('hotel');
       expect(c.controlField, 'hotel');
@@ -268,6 +325,7 @@ void main() {
       final c = free(api);
       addTearDown(c.dispose);
       await c.handleUserInput('Seoul from Dec 3, you pick the hotel');
+      await noSpots(c);
       await c.confirmTrip();
       expect(c.stayNotifier.value.single.hotel.reason, pick.reason);
       expect(c.stayNotifier.value.single.days, isEmpty);
@@ -324,9 +382,9 @@ void main() {
                             LemonChatPanel(controller: c, onClose: () {}))))));
         await c.handleUserInput('Seoul from Dec 3 for 4 days');
         await tester.pumpAndSettle();
-        expect(find.text('Let Lemon pick'), findsOneWidget);
+        expect(find.widgetWithText(SuggestedReply, 'You pick'), findsOneWidget);
         expect(find.text("Your hotel's name and area"), findsOneWidget);
-        await tester.tap(find.text('Let Lemon pick'));
+        await tester.tap(find.widgetWithText(SuggestedReply, 'You pick'));
         await tester.pumpAndSettle();
         expect(c.hotelChoice, 'lemon');
         expect(tester.takeException(), isNull);

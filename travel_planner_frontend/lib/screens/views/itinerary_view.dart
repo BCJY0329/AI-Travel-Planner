@@ -10,6 +10,7 @@ import '../../services/place_photos.dart';
 import '../../widgets/focus_ring.dart';
 import '../../widgets/gentle_reveal.dart';
 import '../../widgets/hover_lift.dart';
+import '../../widgets/press_feedback.dart';
 import '../../widgets/lemon_motion.dart';
 import '../../widgets/page_parts.dart';
 
@@ -1335,7 +1336,7 @@ class _TripBanner extends StatelessWidget {
                                         spacing: 10,
                                         runSpacing: 10,
                                         children: [
-                                          HoverLift(
+                                          PressFeedback(
                                               child: OutlinedButton.icon(
                                                   onPressed: onCopy,
                                                   style: OutlinedButton.styleFrom(
@@ -1353,7 +1354,7 @@ class _TripBanner extends StatelessWidget {
                                                       size: 18),
                                                   label: const Text(
                                                       'Copy itinerary'))),
-                                          HoverLift(
+                                          PressFeedback(
                                               child: ElevatedButton(
                                                   onPressed: onOpenLemon,
                                                   style:
@@ -2013,7 +2014,8 @@ class _EditButton extends StatelessWidget {
       this.tooltip});
   @override
   Widget build(BuildContext context) {
-    final button = OutlinedButton.icon(
+    final button = PressFeedback(
+        child: OutlinedButton.icon(
         onPressed: onPressed,
         icon: Icon(icon, size: compact ? 16 : 18),
         label: Text(label),
@@ -2023,76 +2025,83 @@ class _EditButton extends StatelessWidget {
             padding: EdgeInsets.symmetric(
                 horizontal: compact ? 10 : 16, vertical: compact ? 4 : 10),
             textStyle: AppTheme.buttonText(
-                size: compact ? 12.5 : 14, weight: FontWeight.w700)));
+                size: compact ? 12.5 : 14, weight: FontWeight.w700))));
     return tooltip == null ? button : Tooltip(message: tooltip!, child: button);
   }
 }
 
-/// The itinerary page before a plan exists: the sand page (DECISIONS 044).
-/// Lemon invites the traveller in, lists her five questions and shows where
-/// the days will appear.
+/// The itinerary page before a plan exists (DECISIONS 090, option B): no
+/// cards, just Lemon with the chat button's lemon-yellow pulse, the title,
+/// one line and the sand button, then Lemon's steps in one row numbered in
+/// the itinerary's day colours (a list on narrow screens), all centred on
+/// the screen over the page's warm ground.
 class _PrePlan extends StatelessWidget {
   final VoidCallback onOpenLemon;
   const _PrePlan({required this.onOpenLemon});
 
   static const _tone = PagePalette.sand;
-  static const _questions = [
+
+  /// The order free text really asks in (DECISIONS 079, 084, 088).
+  static const _steps = [
     ('Where', 'A city, region or country.'),
     ('When', 'Up to 30 days.'),
-    ('Who', 'How many are travelling.'),
-    ('Budget', 'Budget-friendly, comfortable or premium.'),
-    ('Loves', 'Food, culture, nature and more.'),
+    ('Your hotel', "One you've booked, or she picks."),
+    ('Must-sees', "Places you'd love to visit."),
+    ('The rest', "Who's going, budget and what you love."),
   ];
 
   @override
   Widget build(BuildContext context) => PageTone(
       palette: _tone,
-      child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(24, 28, 24, 120),
-          child: Align(
-              alignment: Alignment.topCenter,
-              child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 1180),
-                  child: LayoutBuilder(builder: (context, box) {
-                    final wide = box.maxWidth >= 820;
-                    return Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          GentleReveal(child: _hero(wide)),
-                          const SizedBox(height: 30),
-                          _heading('What Lemon will ask'),
-                          const SizedBox(height: 14),
-                          _grid(box.maxWidth, wide ? 5 : 2, [
-                            for (var i = 0; i < _questions.length; i++)
-                              _question(i + 1, _questions[i]),
-                          ]),
-                          const SizedBox(height: 30),
-                          _heading('Your days will appear here'),
-                          const SizedBox(height: 14),
-                          ExcludeSemantics(
-                              child: _grid(box.maxWidth, wide ? 4 : 2, [
-                            for (var i = 0; i < 4; i++) _ghostDay(i),
-                          ])),
-                        ]);
-                  })))));
+      child: LayoutBuilder(builder: (context, viewport) {
+        const padding = EdgeInsets.fromLTRB(24, 40, 24, 100);
+        final minHeight = viewport.maxHeight.isFinite
+            ? math.max(0.0, viewport.maxHeight - padding.vertical)
+            : 0.0;
+        return SingleChildScrollView(
+            padding: padding,
+            child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: minHeight),
+                child: Center(
+                    child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 1080),
+                        child: LayoutBuilder(builder: (context, box) {
+                          final wide = box.maxWidth >= 600;
+                          return GentleReveal(
+                              child: Column(children: [
+                            _intro(wide),
+                            const SizedBox(height: 48),
+                            Text('What Lemon will ask',
+                                textAlign: TextAlign.center,
+                                style: tripHeading.copyWith(
+                                    color: _tone.ink,
+                                    fontSize: 18,
+                                    height: 1.3)),
+                            const SizedBox(height: 18),
+                            box.maxWidth >= 860 ? _stepRow() : _stepList(),
+                          ]));
+                        })))));
+      }));
 
-  Widget _hero(bool wide) {
-    final copy = Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                  color: _tone.tint, borderRadius: BorderRadius.circular(999)),
-              child: Text('MY ITINERARY',
-                  style: TextStyle(
-                      color: _tone.ink,
-                      fontSize: 12.5,
-                      letterSpacing: 1.4,
-                      fontWeight: FontWeight.w800))),
-          const SizedBox(height: 14),
+  Widget _intro(bool wide) {
+    final avatar = wide ? 128.0 : 104.0;
+    return ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 760),
+        child: Column(children: [
+          // The same halo as Lemon's chat button (DECISIONS 083): lemon
+          // yellow, 4 px, swelling 30 % as it fades.
+          Stack(alignment: Alignment.center, children: [
+            PulseRing(
+                size: avatar, color: AppTheme.accentLemon, width: 4, spread: .3),
+            LemonCircle(
+                size: avatar,
+                background: _tone.tint,
+                ring: AppTheme.accentLemon,
+                float: false),
+          ]),
+          const SizedBox(height: 28),
           Text('Your next adventure starts here',
+              textAlign: TextAlign.center,
               style: tripHeading.copyWith(
                   color: _tone.ink,
                   fontSize: wide ? 38 : 26,
@@ -2100,120 +2109,87 @@ class _PrePlan extends StatelessWidget {
                   letterSpacing: -1)),
           const SizedBox(height: 14),
           ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 520),
+              constraints: const BoxConstraints(maxWidth: 560),
               child: Text(
                   'Tell Lemon where you want to go. Choose your dates and interests, then build a day-by-day plan.',
+                  textAlign: TextAlign.center,
                   style:
                       TextStyle(color: _tone.body, fontSize: 17, height: 1.6))),
-          const SizedBox(height: 20),
-          HoverLift(
-              child: ElevatedButton.icon(
+          const SizedBox(height: 24),
+          PressFeedback(
+              child: ElevatedButton(
                   onPressed: onOpenLemon,
                   style: planWithLemonStyle(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 26, vertical: 18)),
-                  icon: const Icon(Icons.luggage_rounded, size: 20),
-                  label: const Text('Plan with Lemon'))),
-        ]);
-    final lemon = Column(mainAxisSize: MainAxisSize.min, children: [
-      Container(
-          constraints: const BoxConstraints(maxWidth: 320),
-          padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
-          decoration: BoxDecoration(
-              color: AppTheme.surface,
-              border: Border.all(color: AppTheme.accentLemon, width: 2),
-              borderRadius: const BorderRadius.only(
-                  topLeft: Radius.circular(20),
-                  topRight: Radius.circular(20),
-                  bottomRight: Radius.circular(20),
-                  bottomLeft: Radius.circular(4))),
-          child: Text(
-              "Five quick questions and I'll sketch out every day for you.",
-              style: lemonNote.copyWith(color: _tone.ink, fontSize: 16.5))),
-      const SizedBox(height: 14),
-      LemonCircle(
-          size: wide ? 150 : 110,
-          background: _tone.tint,
-          ring: AppTheme.accentLemon),
-    ]);
-    return Container(
-        padding: EdgeInsets.all(wide ? 44 : 24),
-        decoration: BoxDecoration(
-            color: _tone.mid,
-            borderRadius: BorderRadius.circular(30),
-            border: Border.all(color: _tone.accent)),
-        child: wide
-            ? Row(children: [
-                Expanded(child: copy),
-                const SizedBox(width: 40),
-                lemon,
-              ])
-            : Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [copy, const SizedBox(height: 24), lemon]));
-  }
-
-  Widget _heading(String text) => Text(text,
-      style: tripHeading.copyWith(color: _tone.ink, fontSize: 20, height: 1.3));
-
-  Widget _grid(double width, int columns, List<Widget> children) {
-    final cell = (width - (columns - 1) * 12) / columns;
-    return Wrap(spacing: 12, runSpacing: 12, children: [
-      for (final child in children) SizedBox(width: cell, child: child),
-    ]);
-  }
-
-  Widget _question(int number, (String, String) q) => Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-          color: _tone.tint,
-          border: Border.all(color: _tone.accent),
-          borderRadius: BorderRadius.circular(18)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Container(
-            width: 32,
-            height: 32,
-            alignment: Alignment.center,
-            decoration:
-                BoxDecoration(color: _tone.deep, shape: BoxShape.circle),
-            child: Text('$number',
-                style: const TextStyle(
-                    color: Colors.white, fontWeight: FontWeight.w700))),
-        const SizedBox(height: 8),
-        Text(q.$1,
-            style: TextStyle(
-                color: _tone.ink, fontSize: 15.5, fontWeight: FontWeight.w700)),
-        Text(q.$2,
-            style: TextStyle(color: _tone.body, fontSize: 14, height: 1.4)),
-      ]));
-
-  /// A placeholder day in that day's colour, the order the plan will use.
-  Widget _ghostDay(int index) {
-    final (tint, accent) = _dayTones[index % _dayTones.length];
-    Widget bar(double widthFactor) => FractionallySizedBox(
-        widthFactor: widthFactor,
-        alignment: Alignment.centerLeft,
-        child: Container(
-            height: 10,
-            decoration: BoxDecoration(
-                color: accent.withValues(alpha: .6),
-                borderRadius: BorderRadius.circular(99))));
-    return Container(
-        padding: const EdgeInsets.all(18),
-        decoration: BoxDecoration(
-            color: tint.withValues(alpha: .7),
-            border: Border.all(color: accent, width: 2),
-            borderRadius: BorderRadius.circular(22)),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('Day ${index + 1}',
-              style: const TextStyle(
-                  color: AppTheme.textPrimary, fontWeight: FontWeight.w700)),
-          const SizedBox(height: 12),
-          bar(.8),
-          const SizedBox(height: 12),
-          bar(.6),
-          const SizedBox(height: 12),
-          bar(.7),
+                          horizontal: 30, vertical: 18)),
+                  child: const Text('Plan with Lemon'))),
         ]));
   }
+
+  /// A step's number on a disc in that day's colour, the order the plan's
+  /// days use (blue, peach, sand, lilac).
+  Widget _number(int index) => Container(
+      width: 32,
+      height: 32,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+          color: _dayTones[index % _dayTones.length].$2,
+          shape: BoxShape.circle),
+      child: Text('${index + 1}',
+          style: const TextStyle(
+              color: AppTheme.textPrimary,
+              fontSize: 15,
+              fontWeight: FontWeight.w700)));
+
+  Widget _stepWords(int index, {TextAlign align = TextAlign.start}) =>
+      Column(
+          crossAxisAlignment: align == TextAlign.center
+              ? CrossAxisAlignment.center
+              : CrossAxisAlignment.start,
+          children: [
+            Text(_steps[index].$1,
+                textAlign: align,
+                style: TextStyle(
+                    color: _tone.ink,
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w700)),
+            const SizedBox(height: 2),
+            Text(_steps[index].$2,
+                textAlign: align,
+                style: TextStyle(color: _tone.body, fontSize: 14, height: 1.4)),
+          ]);
+
+  /// Wide screens: one row across the page, split by thin lines, no cards.
+  Widget _stepRow() => IntrinsicHeight(
+          child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        for (var i = 0; i < _steps.length; i++) ...[
+          if (i > 0) VerticalDivider(width: 1, color: _tone.accent),
+          Expanded(
+              child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Column(children: [
+                    _number(i),
+                    const SizedBox(height: 10),
+                    _stepWords(i, align: TextAlign.center),
+                  ]))),
+        ],
+      ]));
+
+  /// Narrow screens: the same steps as a list, a line under each.
+  Widget _stepList() => ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 520),
+      child: Column(children: [
+        for (var i = 0; i < _steps.length; i++)
+          Container(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              decoration: BoxDecoration(
+                  border: Border(bottom: BorderSide(color: _tone.accent))),
+              child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _number(i),
+                    const SizedBox(width: 14),
+                    Expanded(child: _stepWords(i)),
+                  ])),
+      ]));
 }

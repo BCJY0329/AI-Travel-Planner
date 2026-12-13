@@ -10,6 +10,7 @@ import 'package:travel_planner_frontend/models/itinerary_models.dart';
 import 'package:travel_planner_frontend/screens/views/itinerary_view.dart';
 import 'package:travel_planner_frontend/services/chat_settings.dart';
 import 'package:travel_planner_frontend/services/lemon_api_service.dart';
+import 'package:travel_planner_frontend/widgets/chat_parts.dart';
 import 'package:travel_planner_frontend/widgets/lemon_chat_panel.dart';
 
 class Phase2Api extends LemonApiService {
@@ -158,6 +159,8 @@ ItineraryResponse twoDays({String provider = 'groq'}) => ItineraryResponse(
           ]),
         ]);
 
+bool briefIn(LemonChatController c) => said(c, 'Tap any detail to change it');
+
 bool said(LemonChatController c, String text) =>
     c.messages.any((m) => m.text?.contains(text) == true);
 
@@ -194,17 +197,35 @@ Future<void> reveal(WidgetTester tester, Finder finder) async {
   await tester.pumpAndSettle();
 }
 
+/// Taps one of Lemon's suggested replies (DECISIONS 088), which sends its
+/// words like typing them, and lets her finish talking.
+Future<void> tapReply(WidgetTester tester, String label) async {
+  final pill = find.widgetWithText(SuggestedReply, label);
+  await reveal(tester, pill);
+  await tester.tap(pill);
+  await tester.pumpAndSettle();
+}
+
+/// Answers the free-text spots question in words (the "No thanks" pill's own
+/// words by default): the step ends and the brief follows (DECISIONS 088).
+Future<void> answerSpots(LemonChatController c,
+    [String text = 'No thanks']) async {
+  expect(c.nextField, 'must_visit', reason: 'the spots step is open');
+  await c.handleUserInput(text);
+}
+
 Future<LemonChatController> planned(Phase2Api api) async {
   api.replies.add(paris());
   final c = free(api);
   await c.handleUserInput('2 days in Paris');
+  await answerSpots(c); // the spots question, then the brief (DECISIONS 088)
   await c.confirmTrip();
   return c;
 }
 
 void main() {
   group('Popular spots and must-visits', () {
-    test('A verified destination loads spots and Lemon offers them once',
+    test('A verified destination loads spots; Lemon offers them once, on request',
         () async {
       final api = Phase2Api()
         ..spots = parisSpots
@@ -214,6 +235,12 @@ void main() {
       await c.handleUserInput('2 days in Paris');
       await pumpEventQueue();
       expect(c.spotsStatus, 'ready');
+      // She asks first; the list waits for "Suggest some" (DECISIONS 088).
+      expect(c.messages.where((m) => m.type == ChatMessageType.spots),
+          isEmpty);
+      expect(said(c, LemonChatController.spotsQuestion('Paris, France')),
+          isTrue);
+      await c.handleUserInput('Suggest some');
       final offers =
           c.messages.where((m) => m.type == ChatMessageType.spots).toList();
       expect(offers, hasLength(1));
@@ -235,6 +262,7 @@ void main() {
       addTearDown(c.dispose);
       await c.handleUserInput('2 days in Paris');
       await pumpEventQueue();
+      await c.handleUserInput('Suggest some');
       c.toggleSpot(parisSpots.spots[0]);
       c.toggleSpot(parisSpots.spots[1]);
       c.toggleSpot(parisSpots.spots[0]);
@@ -342,15 +370,18 @@ void main() {
         await tester.enterText(find.byType(TextField), '2 days in Paris');
         await tester.testTextInput.receiveAction(TextInputAction.send);
         await tester.pumpAndSettle();
+        // The list comes only on "Suggest some" (DECISIONS 088).
+        expect(find.text('Louvre Museum'), findsNothing);
+        await tapReply(tester, 'Suggest some');
         await reveal(tester, find.text('Louvre Museum'));
         await tester.tap(find.text('Louvre Museum'));
         await tester.pumpAndSettle();
         expect(c.mustVisit.map((m) => m.name), ['Louvre Museum']);
         // The brief waits for the spots step (DECISIONS 084).
         expect(find.text('Must-visit'), findsNothing);
-        await reveal(tester, find.text('Continue with 1 spot'));
-        await tester.tap(find.text('Continue with 1 spot'));
-        await tester.pumpAndSettle();
+        // Free text ends the step with a suggested reply, not a button.
+        expect(find.text('Continue with 1 spot'), findsNothing);
+        await tapReply(tester, "That's all");
         expect(find.bySemanticsLabel('Remove Louvre Museum'), findsOneWidget);
         expect(find.text('Must-visit'), findsOneWidget);
         expect(find.text('Pace'), findsOneWidget);
@@ -367,6 +398,7 @@ void main() {
       final c = free(api);
       addTearDown(c.dispose);
       await c.handleUserInput('a slow trip to Paris');
+      await answerSpots(c); // the spots question first (DECISIONS 088)
       expect(c.pace, 'relaxed');
       expect(c.inferredFields, contains('pace'));
       expect(c.isDefaulted('pace'), isFalse);
@@ -402,6 +434,11 @@ void main() {
       expect(c.nextField, 'pace');
       c.setPace('relaxed');
       expect(c.nextField, 'must_visit');
+      // Lemon asks first; the list comes on "Suggest some" (DECISIONS 088).
+      expect(c.messages.last.type, ChatMessageType.text);
+      expect(c.messages.last.text, contains("Any places you'd love to see"));
+      expect(c.messages.where((m) => m.type == ChatMessageType.spots), isEmpty);
+      c.suggestSpots();
       expect(c.messages.last.type, ChatMessageType.spots);
       c.toggleSpot(parisSpots.spots[2]);
       c.confirmSpots();
@@ -470,6 +507,8 @@ void main() {
       expect(api.edits.single.instruction, 'more relaxed');
       expect(c.pendingPreview, isNotNull);
       expect(c.messages.last.type, ChatMessageType.editPreview);
+      // In free text the answers are suggested replies (DECISIONS 088).
+      expect(c.suggestedReplies, ['Use this', 'Keep old']);
       final before = c.latestItinerary!;
       c.acceptEdit();
       expect(c.latestItinerary!.days[1].activities.single.activity,
@@ -492,8 +531,11 @@ void main() {
       await c.requestEdit(const PlanEdit(action: 'regenerate_day', day: 1),
           fromButton: true);
       expect(said(c, 'Regenerate day 1'), isTrue);
-      c.keepOldDay();
+      expect(c.suggestedReplies, ['Use this', 'Keep old']);
+      // Typed like the pill: no model call, the plan stays as it was.
+      await c.handleUserInput('keep old');
       expect(c.latestItinerary, same(before));
+      expect(c.suggestedReplies, isEmpty);
       expect(c.pendingPreview, isNull);
     });
 
@@ -524,7 +566,8 @@ void main() {
       expect(said(c, "This is a demo plan"), isTrue);
     });
 
-    testWidgets('The preview card has Use this and Keep old', (tester) async {
+    testWidgets('The preview card gets Use this and Keep old as suggested replies',
+        (tester) async {
       final api = Phase2Api();
       final c = await planned(api);
       api.editResult = PlanEditResult(
@@ -536,12 +579,14 @@ void main() {
       await c.requestEdit(const PlanEdit(action: 'regenerate_day', day: 1));
       await tester.pumpAndSettle();
       expect(find.text('Musée Rodin'), findsOneWidget);
-      await reveal(tester, find.text('Use this'));
-      await tester.tap(find.text('Use this'));
-      await tester.pumpAndSettle();
-      expect(c.latestItinerary!.days[0].activities.single.activity, 'Musée Rodin');
-      // Only the traveller's echoed 'Use this' bubble is left, not the button.
+      // Pills, not buttons, in free text (DECISIONS 088).
+      expect(find.widgetWithText(SuggestedReply, 'Keep old'), findsOneWidget);
       expect(find.widgetWithText(ElevatedButton, 'Use this'), findsNothing);
+      await tapReply(tester, 'Use this');
+      expect(c.latestItinerary!.days[0].activities.single.activity, 'Musée Rodin');
+      // Only the traveller's echoed 'Use this' bubble is left, not the pills.
+      expect(find.widgetWithText(SuggestedReply, 'Use this'), findsNothing);
+      expect(find.widgetWithText(SuggestedReply, 'Keep old'), findsNothing);
       expect(find.text('Added to your itinerary'), findsOneWidget);
       expect(tester.takeException(), isNull);
       c.dispose();
@@ -629,16 +674,18 @@ void main() {
       expect(said(c, "I couldn't fit Eiffel Tower in this time"), isTrue);
     });
 
-    testWidgets('The yes and no buttons work at every width', (tester) async {
+    testWidgets('Show my plan and Stop here replies work at every width',
+        (tester) async {
       for (final width in [360.0, 800.0, 1440.0]) {
         final api = Phase2Api()..plan = missing(['Louvre Museum']);
         final c = await withLouvre(api);
         await c.confirmTrip();
         await pumpPanel(tester, c, width: width);
-        await reveal(tester, find.text('No, stop here'));
-        expect(find.text('Yes, show my plan'), findsOneWidget);
-        await tester.tap(find.text('Yes, show my plan'));
-        await tester.pumpAndSettle();
+        // Suggested replies in free text, not buttons (DECISIONS 088).
+        await reveal(tester, find.widgetWithText(SuggestedReply, 'Stop here'));
+        expect(find.text('No, stop here'), findsNothing);
+        expect(find.text('Yes, show my plan'), findsNothing);
+        await tapReply(tester, 'Show my plan');
         expect(c.phase, ChatPhase.done, reason: 'width $width');
         expect(tester.takeException(), isNull, reason: 'width $width');
         c.dispose();
@@ -738,6 +785,7 @@ void main() {
       final c = free(api);
       addTearDown(c.dispose);
       await c.handleUserInput('2 days in Paris');
+      await answerSpots(c); // the brief is showing now
       await c.handleUserInput('Two of us, plan it');
       expect(api.planned, isNull);
       expect(said(c, "I've updated your trip. 🎯 Here's the new brief"), isTrue);
@@ -759,9 +807,12 @@ void main() {
       final c = free(api);
       addTearDown(c.dispose);
       await c.handleUserInput('Paris');
+      await answerSpots(c);
       await c.handleUserInput('Two of us, plan it');
       expect(api.planned, isNull);
-      await c.handleUserInput('go ahead');
+      // Not a plain "go ahead" (that plans on the device): this one is read
+      // by Lemon, who re-reads the travelers.
+      await c.handleUserInput('ok go ahead then');
       expect(api.planned, isNotNull);
     });
 
@@ -770,7 +821,27 @@ void main() {
       final c = free(api);
       addTearDown(c.dispose);
       await c.handleUserInput('Paris');
+      await answerSpots(c);
       await c.handleUserInput('go ahead');
+      expect(api.planned, isNotNull);
+    });
+
+    test('An early "go ahead" defaults the open details and shows the brief',
+        () async {
+      final api = Phase2Api()..replies.add(paris());
+      final c = free(api);
+      addTearDown(c.dispose);
+      await c.handleUserInput('Paris');
+      expect(c.nextField, 'must_visit');
+      await c.handleUserInput('go ahead');
+      // Never a plan past an open question (DECISIONS 088): the brief first,
+      // with the spots marked as a default.
+      expect(api.planned, isNull);
+      expect(said(c, 'Let me show you your trip brief first'), isTrue);
+      expect(c.controlField, 'confirm');
+      expect(c.isDefaulted('must_visit'), isTrue);
+      expect(said(c, 'places you must see'), isTrue);
+      await c.handleUserInput('yes'); // a plain yes on the brief plans
       expect(api.planned, isNotNull);
     });
 
@@ -795,9 +866,13 @@ void main() {
       expect(api.planned, isNull);
       c.continueWithoutUnfound();
       expect(said(c, "I'll leave Nowhere Cafe out"), isTrue);
-      expect(said(c, 'All set! 🎯'), isTrue);
-      expect(said(c, "Here's your updated brief"), isTrue);
+      // The spots step is still open (DECISIONS 088): she asks, then the brief.
+      expect(c.controlField, 'must_visit');
+      expect(briefIn(c), isFalse);
+      await answerSpots(c);
+      expect(briefIn(c), isTrue);
       expect(c.controlField, 'confirm');
+      expect(c.mustVisit.map((m) => m.name), ['Louvre']);
       expect(api.planned, isNull);
     });
 
@@ -819,7 +894,10 @@ void main() {
       expect(said(c, 'I still need your answer about one place'), isTrue);
       expect(said(c, 'Would you like to swap Nowhere Cafe'), isTrue);
       await c.handleUserInput('skip it');
-      expect(said(c, 'All set! 🎯'), isTrue);
+      // Then the spots question, and only after it the brief (DECISIONS 088).
+      expect(c.controlField, 'must_visit');
+      expect(said(c, 'Tap any detail to change it'), isFalse);
+      await answerSpots(c);
       expect(said(c, 'Tap any detail to change it'), isTrue);
       expect(c.controlField, 'confirm');
       expect(api.planned, isNull);
@@ -841,22 +919,20 @@ void main() {
       c.toggleSpot(parisSpots.spots[1]);
       expect(c.mustVisit.map((m) => m.name), ['Louvre Museum']);
       expect(said(c, "I've added Louvre Museum instead of Nowhere Cafe"), isTrue);
-      // The swap buttons are for the swap; the list still comes once, after
-      // the questions, as the spots step before the brief (DECISIONS 084).
+      // The swap buttons are for the swap; the spots step comes once, after
+      // the questions, before the brief, and asks first (DECISIONS 084, 088).
       expect(c.controlField, 'must_visit');
-      c.confirmSpots();
+      expect(c.messages.where((m) => m.type == ChatMessageType.spots), isEmpty);
+      await answerSpots(c);
       expect(c.controlField, 'confirm');
       final texts = [for (final m in c.messages) m.text ?? ''];
-      final list =
-          c.messages.indexWhere((m) => m.type == ChatMessageType.spots);
-      expect(c.messages.where((m) => m.type == ChatMessageType.spots),
-          hasLength(1));
-      expect(list, greaterThan(texts.indexWhere((t) => t.contains('instead of'))));
-      expect(list,
+      final ask = texts.indexWhere((t) => t.contains("Any places you'd love"));
+      expect(ask, greaterThan(texts.indexWhere((t) => t.contains('instead of'))));
+      expect(ask,
           lessThan(texts.indexWhere((t) => t.contains('Tap any detail to change it'))));
     });
 
-    test('Spots wait for every question, then come right before the brief',
+    test('The spots question waits for every question, then comes before the brief',
         () async {
       final api = Phase2Api()
         ..spots = parisSpots
@@ -868,8 +944,7 @@ void main() {
       addTearDown(c.dispose);
       await c.handleUserInput('Paris, we must see Nowhere Cafe and Ghost Bar');
       await pumpEventQueue();
-      bool listed() =>
-          c.messages.any((m) => m.type == ChatMessageType.spots);
+      bool listed() => said(c, "Any places you'd love");
       expect(listed(), isFalse);
       c.continueWithoutUnfound(); // Nowhere Cafe
       await pumpEventQueue();
@@ -881,14 +956,15 @@ void main() {
       await c.handleUserInput("no, that's all"); // the spots step (084)
       final texts = [for (final m in c.messages) m.text ?? ''];
       final list =
-          c.messages.indexWhere((m) => m.type == ChatMessageType.spots);
+          texts.indexWhere((t) => t.contains("Any places you'd love"));
       expect(list,
           greaterThan(texts.indexWhere((t) => t.contains('leave Ghost Bar out'))));
       expect(list,
           lessThan(texts.indexWhere((t) => t.contains('Tap any detail to change it'))));
+      expect(c.messages.where((m) => m.type == ChatMessageType.spots), isEmpty);
     });
 
-    test('A first brief with spots ready: the list comes before the brief',
+    test('A first brief with spots ready: the spots question comes before it',
         () async {
       final api = Phase2Api()
         ..spots = parisSpots
@@ -897,15 +973,18 @@ void main() {
       addTearDown(c.dispose);
       await c.handleUserInput('Paris');
       await pumpEventQueue();
-      expect(c.messages.any((m) => m.type == ChatMessageType.spots), isFalse);
+      expect(said(c, "Any places you'd love"), isFalse);
       await c.handleUserInput('2 days from Dec 10');
-      // The list is a step of its own now: the brief waits (DECISIONS 084).
-      expect(c.messages.any((m) => m.type == ChatMessageType.spots), isTrue);
+      // The spots are a step of their own: she asks, the list waits for
+      // "Suggest some", and the brief waits (DECISIONS 084, 088).
+      expect(said(c, "Any places you'd love"), isTrue);
+      expect(c.messages.any((m) => m.type == ChatMessageType.spots), isFalse);
       expect(said(c, 'Tap any detail to change it'), isFalse);
       await c.handleUserInput('skip');
+      expect(c.messages.any((m) => m.type == ChatMessageType.spots), isFalse);
       final texts = [for (final m in c.messages) m.text ?? ''];
       final list =
-          c.messages.indexWhere((m) => m.type == ChatMessageType.spots);
+          texts.indexWhere((t) => t.contains("Any places you'd love"));
       expect(list, greaterThanOrEqualTo(0));
       expect(list,
           lessThan(texts.indexWhere((t) => t.contains('Tap any detail to change it'))));
@@ -934,6 +1013,8 @@ void main() {
       await c.handleUserInput('Louvre');
       expect(said(c, "I've added Louvre instead of Nowhere Cafe"), isTrue);
       expect(c.mustVisit.map((m) => m.name), ['Louvre']);
+      expect(c.controlField, 'must_visit'); // the spots step, then the brief
+      await answerSpots(c);
       expect(c.controlField, 'confirm');
       expect(api.planned, isNull);
     });
@@ -951,6 +1032,8 @@ void main() {
       expect(said(c, "I've added Louvre instead of Nowhere Cafe"), isTrue);
       expect(said(c, 'Would you like to swap Nowhere Cafe'), isFalse);
       expect(c.unfoundPlace, isNull);
+      expect(c.controlField, 'must_visit'); // the spots step, then the brief
+      await answerSpots(c);
       expect(c.controlField, 'confirm');
       expect(api.planned, isNull);
     });
@@ -1005,7 +1088,7 @@ void main() {
       expect(c.controlField, 'unfound');
     });
 
-    test('Spots wait while Lemon asks for the dates', () async {
+    test('The spots question waits while Lemon asks for the dates', () async {
       final api = Phase2Api()
         ..spots = parisSpots
         ..replies.addAll([
@@ -1022,11 +1105,12 @@ void main() {
       await c.handleUserInput('Paris');
       await pumpEventQueue();
       expect(c.spotsStatus, 'ready');
-      expect(c.messages.where((m) => m.type == ChatMessageType.spots), isEmpty);
+      expect(said(c, "Any places you'd love"), isFalse);
       await c.handleUserInput('10 to 11 December');
       await pumpEventQueue();
-      expect(c.messages.where((m) => m.type == ChatMessageType.spots),
-          hasLength(1));
+      expect(said(c, "Any places you'd love"), isTrue);
+      // Only "Suggest some" shows the list (DECISIONS 088).
+      expect(c.messages.where((m) => m.type == ChatMessageType.spots), isEmpty);
     });
 
     test('Two places not found are asked about in turn', () async {
@@ -1042,11 +1126,16 @@ void main() {
       expect(c.unfoundPlace, 'Ghost Bar');
       c.continueWithoutUnfound();
       expect(c.unfoundPlace, isNull);
+      // A first message brings the new place's own spots question
+      // (DECISIONS 088), then the brief.
+      expect(c.controlField, 'must_visit');
+      await answerSpots(c);
       expect(c.controlField, 'confirm');
       expect(api.planned, isNull);
     });
 
-    test('A first message with "plan it" shows the brief first', () async {
+    test('A first message with "plan it" still asks the spots question first',
+        () async {
       final api =
           Phase2Api()..replies.add(paris(ready: true, reply: 'Planning now!'));
       final c = free(api);
@@ -1054,11 +1143,38 @@ void main() {
       await c.handleUserInput('2 days in Paris, plan it');
       expect(api.planned, isNull);
       expect(said(c, 'Planning now!'), isFalse);
-      // The spots step first (DECISIONS 084); none found, so the brief.
+      // A new place gets its own spots question, even with "plan it"
+      // (lemon_chat_controller: not defaulted while the place just changed).
       expect(said(c, 'Just one quick question first'), isTrue);
       await pumpEventQueue();
+      expect(c.controlField, 'must_visit');
+      expect(said(c, "Any places you'd love"), isTrue);
+      expect(said(c, 'Tap any detail to change it'), isFalse);
+      expect(api.planned, isNull);
+      await answerSpots(c);
       expect(said(c, 'Tap any detail to change it'), isTrue);
       expect(api.planned, isNull);
+    });
+
+    test('A later "plan it" with only details left shows the brief first',
+        () async {
+      final api = Phase2Api()
+        ..replies.addAll([
+          paris(dates: false),
+          paris(ready: true, reply: 'Planning now!'),
+        ]);
+      final c = free(api);
+      addTearDown(c.dispose);
+      await c.handleUserInput('Paris');
+      await c.handleUserInput('2 days from Dec 10, plan it');
+      // The spots take their default and the brief comes first (DECISIONS
+      // 088); the plan still waits for the brief to be confirmed.
+      expect(api.planned, isNull);
+      expect(said(c, 'Planning now!'), isFalse);
+      expect(said(c, 'Let me show you your trip brief first'), isTrue);
+      expect(said(c, 'places you must see'), isTrue);
+      expect(c.isDefaulted('must_visit'), isTrue);
+      expect(c.controlField, 'confirm');
     });
 
     test('Lemon writes dates in words', () async {
@@ -1068,12 +1184,13 @@ void main() {
       final c = free(api);
       addTearDown(c.dispose);
       await c.handleUserInput('Paris for two days');
+      await answerSpots(c);
       expect(said(c, 'a trip until ${LemonChatController.prettyDate(endIso)}'),
           isTrue);
       expect(said(c, 'a trip until $endIso'), isFalse);
     });
 
-    testWidgets('Swap it and Continue without it work at every width',
+    testWidgets('Swap it and Skip it replies work at every width',
         (tester) async {
       for (final width in [360.0, 800.0, 1440.0]) {
         final api = Phase2Api()
@@ -1082,20 +1199,53 @@ void main() {
         final c = free(api);
         await c.handleUserInput('Paris, we must see Nowhere Cafe');
         await pumpPanel(tester, c, width: width);
-        await reveal(tester, find.text('Continue without it'));
-        expect(find.text('Swap it'), findsOneWidget);
-        await tester.tap(find.text('Swap it'));
-        await tester.pumpAndSettle();
+        // Suggested replies, not buttons, in free text (DECISIONS 088).
+        await reveal(tester, find.widgetWithText(SuggestedReply, 'Skip it'));
+        expect(find.text('Continue without it'), findsNothing);
+        expect(find.widgetWithText(SuggestedReply, 'Swap it'), findsOneWidget);
+        await tapReply(tester, 'Swap it');
         await reveal(tester, find.text('Or type the name of another place below.'));
         expect(find.text('Eiffel Tower'), findsWidgets);
-        await reveal(tester, find.text('Continue without it'));
-        await tester.tap(find.text('Continue without it'));
-        await tester.pumpAndSettle();
+        // While swapping, only "Skip it" is left.
+        expect(find.widgetWithText(SuggestedReply, 'Swap it'), findsNothing);
+        await tapReply(tester, 'Skip it');
         // Then the spots step (DECISIONS 084).
         expect(c.controlField, 'must_visit', reason: 'width $width');
         expect(tester.takeException(), isNull, reason: 'width $width');
         c.dispose();
       }
+    });
+  });
+
+  group('The brief says what changed, and "undo that" (DECISIONS 088)', () {
+    test('A brief change is said back, and undo restores the trip', () async {
+      final api = Phase2Api()
+        ..replies.addAll([paris(), paris(travelers: 4)]);
+      final c = free(api);
+      addTearDown(c.dispose);
+      await c.handleUserInput('2 days in Paris');
+      await answerSpots(c);
+      expect(c.travelers, isNull);
+      await c.handleUserInput('make it 4 people');
+      expect(c.travelers, 4);
+      expect(said(c, 'Got it: 4 travelers. 🎯'), isTrue);
+      expect(said(c, 'Your trip brief is updated below.'), isTrue);
+      await c.handleUserInput('undo that');
+      expect(c.travelers, isNull);
+      // Back to "not said": nothing to name, so the plain wording.
+      expect(said(c, "I've undone that"), isTrue);
+      // The message that made the change is out of the transcript too.
+      expect(c.controlField, 'confirm');
+    });
+
+    test('Undo with nothing to undo says so', () async {
+      final api = Phase2Api()..replies.add(paris());
+      final c = free(api);
+      addTearDown(c.dispose);
+      await c.handleUserInput('2 days in Paris');
+      await answerSpots(c);
+      await c.handleUserInput('undo that');
+      expect(said(c, "nothing for me to undo"), isTrue);
     });
   });
 

@@ -6,7 +6,7 @@ import '../models/itinerary_models.dart' show TripHotel;
 import '../widgets/focus_ring.dart';
 import '../widgets/lemon_bubble.dart';
 import '../widgets/lemon_brand.dart';
-import '../widgets/hover_lift.dart';
+import '../widgets/press_feedback.dart';
 import '../widgets/lemon_chat_panel.dart';
 import '../services/place_photos.dart';
 import '../services/travel_api_service.dart';
@@ -206,7 +206,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 // Placeholder until accounts exist; it must not imply a login.
                 child: Tooltip(
                     message: 'Accounts are coming soon',
-                    child: HoverLift(
+                    child: PressFeedback(
                         child: OutlinedButton.icon(
                             onPressed: () => ScaffoldMessenger.of(context)
                                 .showSnackBar(const SnackBar(

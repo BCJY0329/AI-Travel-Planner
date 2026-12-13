@@ -1,6 +1,6 @@
 // DECISIONS 082: place names typed in lower case get capitals, Lemon's
 // messages from one turn come one at a time, and popular spots load quietly
-// in free text. Fake services only; never a live backend.
+// (dots only after "Suggest some", DECISIONS 088). Fake services only; never a live backend.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:travel_planner_frontend/chat/lemon_chat_controller.dart';
@@ -82,9 +82,8 @@ void main() {
     }
   });
 
-  group('Popular spots load quietly in free text', () {
-    test('No "finding spots" dots in free text; guided must-visit keeps them',
-        () {
+  group('Popular spots load quietly until asked for', () {
+    test('Dots only after "Suggest some", in free text and guided', () {
       final free = LemonChatController(
           api: QueueLemonApi(),
           mode: ChatMode.free,
@@ -97,6 +96,12 @@ void main() {
       expect(free.findingSpots, isFalse);
       free.nextField = 'confirm';
       expect(free.findingSpots, isFalse);
+      // On the spots step Lemon asks first: no dots while they load quietly
+      // (DECISIONS 088).
+      free.nextField = 'must_visit';
+      expect(free.findingSpots, isFalse);
+      free.suggestSpots();
+      expect(free.findingSpots, isTrue);
 
       final guided = LemonChatController(
           api: QueueLemonApi(),
@@ -107,6 +112,8 @@ void main() {
       guided
         ..spotsStatus = 'loading'
         ..nextField = 'must_visit';
+      expect(guided.findingSpots, isFalse);
+      guided.suggestSpots();
       expect(guided.findingSpots, isTrue);
     });
   });

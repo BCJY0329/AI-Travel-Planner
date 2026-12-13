@@ -8,7 +8,7 @@ import 'package:travel_planner_frontend/models/chat_models.dart';
 import 'package:travel_planner_frontend/models/itinerary_models.dart';
 import 'package:travel_planner_frontend/screens/views/itinerary_view.dart';
 
-import 'lemon_free_mode_test.dart' show QueueLemonApi, free, said, startIso, endIso;
+import 'lemon_free_mode_test.dart' show QueueLemonApi, free, noSpots, said, startIso, endIso;
 
 const near = TripHotel(
     name: 'Harbour Stay', address: '12 Pier Road, Busan', lat: 35.10, lon: 129.03);
@@ -81,6 +81,8 @@ Future<LemonChatController> withPlan(HotelApi api) async {
       nextField: 'confirm'));
   final c = free(api);
   await c.handleUserInput('Busan for 3 days');
+  // Lemon asks about places before the brief (DECISIONS 088).
+  await noSpots(c);
   await c.confirmTrip();
   return c;
 }

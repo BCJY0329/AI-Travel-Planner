@@ -15,6 +15,7 @@ import 'chat_parts.dart';
 import 'chat_wallpaper.dart';
 import 'trip_date_dialog.dart';
 import 'lemon_avatar_image.dart';
+import 'press_feedback.dart';
 
 class LemonChatPanel extends StatefulWidget {
   final LemonChatController controller;
@@ -75,6 +76,9 @@ class _LemonChatPanelState extends State<LemonChatPanel>
   int _countWhenAway = 0;
 
   bool get _pacing => _shown < c.messages.length;
+
+  /// Something is typed in the box: Lemon's suggested replies step aside.
+  bool _typing = false;
 
   @override
   void initState() {
@@ -261,6 +265,7 @@ class _LemonChatPanelState extends State<LemonChatPanel>
     if (_text.text.length > 600) return;
     final value = _text.text;
     _text.clear();
+    _typing = false;
     c.draft = '';
     c.handleUserInput(value);
   }
@@ -483,7 +488,7 @@ class _LemonChatPanelState extends State<LemonChatPanel>
                                         : Align(
                                             alignment: Alignment.centerLeft,
                                             child: TypingDots(
-                                                label: c.busyLabel ??
+                                                label: c.busyText ??
                                                     (c.phase == ChatPhase.done
                                                         ? 'Lemon is reading your message…'
                                                         : c.isFree
@@ -532,6 +537,32 @@ class _LemonChatPanelState extends State<LemonChatPanel>
                                         'controls-${c.controlField}-${c.switchOffer}-${c.destinationOptions.length}'),
                                     delay: const Duration(milliseconds: 120),
                                     child: _controlsCard(_controls())),
+                              // Free text: short answers under her question,
+                              // tapped or typed alike (DECISIONS 088).
+                              if (!c.isBusy &&
+                                  c.error == null &&
+                                  !_pacing &&
+                                  !_typing &&
+                                  c.suggestedReplies.isNotEmpty)
+                                RiseIn(
+                                    key: ValueKey(
+                                        'replies-${c.suggestedReplies.join('|')}'),
+                                    delay: const Duration(milliseconds: 120),
+                                    child: Padding(
+                                        padding: const EdgeInsets.only(
+                                            left: ChatBubbleWidget.avatarSpace,
+                                            top: 10),
+                                        child: Wrap(
+                                            spacing: 8,
+                                            runSpacing: 8,
+                                            children: [
+                                              for (final reply
+                                                  in c.suggestedReplies)
+                                                SuggestedReply(
+                                                    label: reply,
+                                                    onPressed: () => c
+                                                        .handleQuickReply(reply)),
+                                            ]))),
                             ]))),
               ),
               // Back down to the brief after Change (DECISIONS 084).
@@ -656,7 +687,8 @@ class _LemonChatPanelState extends State<LemonChatPanel>
                   borderRadius: BorderRadius.circular(28),
                   border: Border.all(
                       color: focused ? AppTheme.primary : AppTheme.ctaEdge,
-                      width: 1.5),
+                      // As bold as the navy send button beside it (DECISIONS 089).
+                      width: 2.5),
                   boxShadow: [
                     if (focused)
                       BoxShadow(
@@ -700,7 +732,14 @@ class _LemonChatPanelState extends State<LemonChatPanel>
                               null,
                           minLines: 1,
                           maxLines: 3,
-                          onChanged: (v) => c.draft = v,
+                          onChanged: (v) {
+                            c.draft = v;
+                            // Suggested replies give way to typing (DECISIONS 088).
+                            final typing = v.trim().isNotEmpty;
+                            if (typing != _typing) {
+                              setState(() => _typing = typing);
+                            }
+                          },
                           onSubmitted: (_) => _send(),
                           decoration: InputDecoration(
                               isCollapsed: true,
@@ -726,16 +765,20 @@ class _LemonChatPanelState extends State<LemonChatPanel>
                     onPressed: canSend ? _send : null,
                     tooltip: 'Send message',
                     style: IconButton.styleFrom(
-                            backgroundColor: AppTheme.cta,
-                            foregroundColor: AppTheme.ctaInk,
-                            disabledBackgroundColor: AppTheme.ctaSoft,
+                            foregroundColor: Colors.white,
                             disabledForegroundColor: AppTheme.fieldBorder,
-                            shadowColor: AppTheme.ctaShadow,
+                            shadowColor: AppTheme.mainButtonShadow,
                             fixedSize: const Size(40, 40),
                             minimumSize: const Size(40, 40))
                         .copyWith(
                             elevation:
-                                AppTheme.solidElevation(rest: 2, hover: 4)),
+                                AppTheme.solidElevation(rest: 2, hover: 4),
+                            // Navy like every main button; pale while empty.
+                            backgroundColor: WidgetStateProperty.resolveWith(
+                                (s) => s.contains(WidgetState.disabled)
+                                    ? AppTheme.ctaSoft
+                                    : AppTheme.mainFill().resolve(s)),
+                            overlayColor: AppTheme.quietOverlay),
                     icon: const Icon(Icons.arrow_upward_rounded, size: 21)),
               ])),
         ]));
@@ -956,20 +999,23 @@ class _LemonChatPanelState extends State<LemonChatPanel>
 
   /// The step's main action: solid sky blue, words only (DECISIONS 080).
   Widget _primaryAction(String label, VoidCallback? onPressed) =>
-      ElevatedButton(
+      PressFeedback(
+          enabled: onPressed != null,
+          child: ElevatedButton(
           onPressed: onPressed,
           style: ElevatedButton.styleFrom(
               minimumSize: const Size.fromHeight(48),
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
               shape: const StadiumBorder(),
               textStyle: AppTheme.buttonText(size: 15)),
-          child: Text(label, textAlign: TextAlign.center));
+          child: Text(label, textAlign: TextAlign.center)));
 
-  /// Other choices: the same sky blue family, paler, so the pair reads as one
-  /// set rather than two competing colours.
-  Widget _secondaryAction(
-          String label, VoidCallback? onPressed) =>
-      OutlinedButton(
+  /// Other choices: pale sky blue with navy words, so the pair reads as one
+  /// set rather than two competing actions (DECISIONS 089).
+  Widget _secondaryAction(String label, VoidCallback? onPressed) =>
+      PressFeedback(
+          enabled: onPressed != null,
+          child: OutlinedButton(
           onPressed: onPressed,
           style: OutlinedButton.styleFrom(
               minimumSize: const Size.fromHeight(46),
@@ -977,7 +1023,7 @@ class _LemonChatPanelState extends State<LemonChatPanel>
               shape: const StadiumBorder(),
               textStyle:
                   AppTheme.buttonText(size: 14.5, weight: FontWeight.w700)),
-          child: Text(label, textAlign: TextAlign.center));
+          child: Text(label, textAlign: TextAlign.center)));
 
   /// Puts a 10px gap between stacked buttons so they never touch.
   List<Widget> _spaced(List<Widget> buttons) => [
@@ -987,29 +1033,18 @@ class _LemonChatPanelState extends State<LemonChatPanel>
         ]
       ];
 
+  /// Free text answers Lemon's questions in words or suggested replies
+  /// (DECISIONS 088), so its answer buttons (places with the same name, the
+  /// switch offer, Keep it as is) are guided only. Real actions stay.
   List<Widget> _controls() => [
-        if (c.destinationOptions.isNotEmpty) ...[
+        if (!c.isFree && c.destinationOptions.isNotEmpty) ...[
           const SizedBox(height: 14),
           ..._spaced([
             for (final option in c.destinationOptions)
               _secondaryAction(option, () => c.pickDestination(option)),
           ]),
         ],
-        if (c.switchOffer != null) ...[
-          const SizedBox(height: 14),
-          ..._spaced([
-            _primaryAction('Switch to guided', c.acceptSwitch),
-            _secondaryAction('Keep typing', c.declineSwitch),
-          ]),
-        ],
         ..._fieldControls(),
-        // Free mode: a brief item opened for editing can be closed unchanged.
-        if (c.isFree &&
-            c.editingField != null &&
-            c.editingField != 'must_visit') ...[
-          const SizedBox(height: 10),
-          _secondaryAction('Keep it as is', c.cancelEdit),
-        ],
       ];
 
   List<Widget> _fieldControls() {
@@ -1134,6 +1169,8 @@ class _LemonChatPanelState extends State<LemonChatPanel>
           ])
         ];
       case 'held_plan':
+        // Free text: "Show my plan" / "Stop here" as suggested replies.
+        if (c.isFree) return const [];
         return [
           const SizedBox(height: 14),
           ..._spaced([
@@ -1142,15 +1179,14 @@ class _LemonChatPanelState extends State<LemonChatPanel>
           ]),
         ];
       case 'unfound':
-        // A must-visit the map couldn't find (DECISIONS 071).
+        // A must-visit the map couldn't find (DECISIONS 071). "Swap it" and
+        // "Skip it" are suggested replies (088); the spots to swap in stay.
         return [
           if (c.swappingUnfound) ...[
             if (c.spots.isNotEmpty) ...[
               const SizedBox(height: 12),
               ..._controlSpots(),
             ],
-            const SizedBox(height: 14),
-            _secondaryAction('Continue without it', c.continueWithoutUnfound),
             Padding(
                 padding: const EdgeInsets.only(top: 12),
                 child: Text(
@@ -1160,12 +1196,6 @@ class _LemonChatPanelState extends State<LemonChatPanel>
                     style: const TextStyle(
                         fontFamily: AppTheme.chatFont,
                         color: AppTheme.textSecondary))),
-          ] else ...[
-            const SizedBox(height: 14),
-            ..._spaced([
-              _primaryAction('Swap it', c.swapUnfound),
-              _secondaryAction('Continue without it', c.continueWithoutUnfound),
-            ]),
           ],
         ];
       case 'pace':
@@ -1186,7 +1216,9 @@ class _LemonChatPanelState extends State<LemonChatPanel>
         ];
       case 'hotel':
         // DECISIONS 079: the traveller's own hotel (Lemon checks it on the
-        // map) or Lemon's pick after planning.
+        // map) or Lemon's pick after planning. Free text answers in words or
+        // with the "You pick" suggested reply (088).
+        if (c.isFree) return const [];
         return [
           const Padding(
               padding: EdgeInsets.only(top: 12),
@@ -1205,12 +1237,49 @@ class _LemonChatPanelState extends State<LemonChatPanel>
         // free text, a brief item opened by hand is not the step.
         final guided = c.nextField == 'must_visit' &&
             (!c.isFree || c.editingField == null);
+        // Free text answers the step in words or suggested replies (088).
+        if (guided && c.isFree) return const [];
+        if (guided) {
+          // Guided: Lemon asks first; the list comes on "Suggest some", and
+          // she asks before picking over spots already chosen (088).
+          if (c.spotsMixAsked) {
+            return [
+              const SizedBox(height: 14),
+              ..._spaced([
+                _primaryAction('Add to mine', () => c.pickSpotsMix(true)),
+                _secondaryAction('Pick them all', () => c.pickSpotsMix(false)),
+              ]),
+            ];
+          }
+          if (!c.spotsListAsked) {
+            return [
+              const SizedBox(height: 14),
+              ..._spaced([
+                _primaryAction('Suggest some', c.suggestSpots),
+                _secondaryAction('Let Lemon pick', c.surpriseSpots),
+                _secondaryAction('Skip for now', c.confirmSpots),
+              ]),
+            ];
+          }
+          return [
+            const SizedBox(height: 14),
+            ..._spaced([
+              _primaryAction(
+                  c.mustVisit.isEmpty
+                      ? 'Skip for now'
+                      : 'Continue with ${c.mustVisit.length} spot${c.mustVisit.length == 1 ? '' : 's'}',
+                  c.confirmSpots),
+              _secondaryAction('Let Lemon pick', c.surpriseSpots),
+            ]),
+          ];
+        }
+        // The brief's must-visit item, opened by hand: the spots to tap.
         return [
-          if (!guided && c.spots.isNotEmpty) ...[
+          if (c.spots.isNotEmpty) ...[
             const SizedBox(height: 12),
             ..._controlSpots(),
           ],
-          if (!guided && c.spots.isEmpty)
+          if (c.spots.isEmpty)
             Padding(
                 padding: const EdgeInsets.only(top: 12),
                 child: Text(
@@ -1222,14 +1291,7 @@ class _LemonChatPanelState extends State<LemonChatPanel>
                         color: AppTheme.textSecondary))),
           const SizedBox(height: 14),
           ..._spaced([
-            if (guided)
-              _primaryAction(
-                  c.mustVisit.isEmpty
-                      ? 'Skip for now'
-                      : 'Continue with ${c.mustVisit.length} spot${c.mustVisit.length == 1 ? '' : 's'}',
-                  c.confirmSpots)
-            else
-              _primaryAction('Done', c.cancelEdit),
+            _primaryAction('Done', c.cancelEdit),
             if (c.spotsStatus == 'ready' || c.spotsStatus == 'loading')
               _secondaryAction('Surprise me', c.surpriseSpots),
           ]),
@@ -1542,7 +1604,10 @@ class _LemonChatPanelState extends State<LemonChatPanel>
                                 fontWeight: FontWeight.w600,
                                 color: AppTheme.sorbetInk))),
                   ])),
-            if (pending) ...[
+            // Free text: "Use this" / "Keep old" are suggested replies (088).
+            if (pending && c.isFree)
+              const SizedBox.shrink()
+            else if (pending) ...[
               const SizedBox(height: 8),
               ..._spaced([
                 _primaryAction('Use this', c.isBusy ? null : c.acceptEdit),

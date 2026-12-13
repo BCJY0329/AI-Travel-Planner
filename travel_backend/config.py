@@ -66,6 +66,9 @@ class Settings(BaseSettings):
     # repo, not a traveller's data. https://w.wiki/4wJS
     WIKIDATA_CONTACT: str = "https://github.com/BCJY0329/AI-Travel-Planner"
 
+    SUPABASE_URL: str = ""
+    SUPABASE_DB_URL: str = ""
+
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
 
 

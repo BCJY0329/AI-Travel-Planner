@@ -64,11 +64,15 @@ class LemonChatController extends ChangeNotifier {
   ];
   bool get canRetryPlan => _retryPlan;
   bool get canRetryEdit => _retryEdit != null;
-  bool get isBusy => _busy;
+  bool get isBusy => _busy || _picking;
 
   /// What Lemon is doing while busy, when it isn't reading the chat
   /// ("Lemon is reworking day 2…").
   String? busyLabel;
+
+  /// What the typing dots say while Lemon is busy, if not the default.
+  String? get busyText =>
+      busyLabel ?? (_picking ? 'Lemon is picking spots for you…' : null);
 
   // --- Phase 2 (DECISIONS 069): pace, must-visits, popular spots, edits ---
 
@@ -116,11 +120,13 @@ class LemonChatController extends ChangeNotifier {
   /// recommending and picks on her own, also for a new destination.
   bool spotsToLemon = false;
 
-  /// True while the traveller is waiting on the spots: the must-visit step.
-  /// Before it they load quietly while Lemon asks other things, so no typing
-  /// dots (DECISIONS 082, 084).
+  /// True while the traveller is waiting on the spots: they asked for
+  /// suggestions on the must-visit step and the list is still loading.
+  /// Otherwise they load quietly, so no typing dots (DECISIONS 082, 084, 088).
   bool get findingSpots =>
       spotsStatus == 'loading' &&
+      _spotsRequested &&
+      !_spotsOffered &&
       phase == ChatPhase.chatting &&
       nextField == 'must_visit' &&
       editingField == null;
@@ -128,6 +134,32 @@ class LemonChatController extends ChangeNotifier {
   /// The names typed on the free-text spots step, split at commas, while
   /// Lemon checks them (DECISIONS 084).
   List<String>? _typedSpots;
+
+  // --- Ask first, list on request (DECISIONS 088) ---
+
+  /// The traveller asked for ideas ("Suggest some"): only then does the
+  /// popular-spots list appear.
+  bool _spotsRequested = false;
+
+  /// Lemon asked "add to yours, or pick them all?" and waits for the answer.
+  bool spotsMixAsked = false;
+
+  /// Lemon is picking spots ("You pick") and the traveller waits for them.
+  bool _picking = false;
+
+  /// The latest spots request, so "You pick" can wait for one on its way.
+  Future<SpotsResult>? _spotsLoad;
+
+  /// Left to their defaults because the traveller didn't answer (the brief
+  /// says so): Lemon picks the hotel; no must-visits.
+  bool _hotelDefaulted = false, _spotsDefaulted = false;
+
+  /// The trip before the latest change, for "undo that"; only until the
+  /// traveller's next message.
+  _TripSnapshot? _undoPoint;
+
+  /// The trip when a brief item was opened, to say what changed.
+  _TripSnapshot? _editSnapshot;
 
   // --- The hotel before planning (DECISIONS 079) ---
 
@@ -246,7 +278,11 @@ class LemonChatController extends ChangeNotifier {
     _spotsOffered = false;
     _spotsShown = 0;
     _spotsAnswered = false;
+    _spotsRequested = false;
+    spotsMixAsked = false;
+    _spotsDefaulted = false;
     _spotsToken++;
+    _spotsLoad = null;
     if (load && placeName != null) _loadSpots();
   }
 
@@ -256,26 +292,30 @@ class LemonChatController extends ChangeNotifier {
     final token = ++_spotsToken;
     spotsStatus = 'loading';
     _changed();
-    final result = await _api.getPopularSpots(place, interests: interests);
+    final load = _api.getPopularSpots(place, interests: interests);
+    _spotsLoad = load;
+    final result = await load;
     if (_disposed || token != _spotsToken) return;
     spots = result.spots;
     spotsStatus = result.status == 'ready' && result.spots.isEmpty
         ? 'none'
         : result.status;
-    if (spotsToLemon && spotsStatus == 'ready' && phase == ChatPhase.chatting) {
+    if (spotsToLemon &&
+        !_picking &&
+        spotsStatus == 'ready' &&
+        phase == ChatPhase.chatting) {
+      // Left to Lemon for an earlier place: she picks for this one too.
       _usePicks(result);
-    } else if (!_busy && _noSpotsOnStep) {
-      _leaveEmptySpotsStep();
     } else {
       _offerSpots();
     }
     _changed();
   }
 
-  /// Lemon recommends spots once per destination (free mode), or at the
-  /// must-visit step (guided), until the traveller leaves them to her.
-  /// [beforeBrief]: called right before the brief appears, also mid-turn, so
-  /// the list comes just ahead of it (DECISIONS 071).
+  /// The popular spots, once per destination, and only after the traveller
+  /// asks for ideas (DECISIONS 088): free text on the spots step, guided on
+  /// the must-visit step. Never once the spots are left to Lemon.
+  /// [beforeBrief]: allowed mid-turn (DECISIONS 071).
   void _offerSpots({bool beforeBrief = false}) {
     if (phase != ChatPhase.chatting || _spotsOffered || spotsToLemon) return;
     if (!isFree && nextField != 'must_visit') return;
@@ -285,13 +325,10 @@ class LemonChatController extends ChangeNotifier {
       return;
     }
     if (_unfoundQueue.isNotEmpty) return;
-    // Free text: the list waits for the spots step, after the hotel
-    // (DECISIONS 084); "too broad" is itself the question, so it goes at
-    // once. Right before the brief, Lemon says if she found none.
-    if (isFree &&
-        nextField != 'must_visit' &&
-        spotsStatus != 'too_broad' &&
-        !(beforeBrief && !_spotsAnswered)) {
+    // "Too broad" is itself a question (which city?), so it goes at once.
+    // Anything else waits for "Suggest some" on the spots step.
+    if (spotsStatus != 'too_broad' &&
+        (!_spotsRequested || (isFree && nextField != 'must_visit'))) {
       return;
     }
     if (spotsStatus == 'loading' || spotsStatus == 'idle') return;
@@ -310,10 +347,10 @@ class LemonChatController extends ChangeNotifier {
             'like to visit?');
       case 'none':
         _bot("I couldn't find popular spots for $place. 🗺️ Just tell me any "
-            "place you'd love to visit!");
+            "place you'd love to visit, or say no to skip.");
       default:
         _bot("I couldn't load popular spots right now. 🧭 Just type any place "
-            "you'd love to visit!");
+            "you'd love to visit, or say no to skip.");
     }
   }
 
@@ -410,18 +447,78 @@ class LemonChatController extends ChangeNotifier {
   }
 
   /// "Surprise me" for spots: Lemon picks, and stops recommending.
+  /// "Let Lemon pick" (guided step) or "Surprise me" (a brief item): Lemon
+  /// picks. On the step, with spots of their own already chosen, she first
+  /// asks whether to add to them or pick them all (DECISIONS 088).
   Future<void> surpriseSpots() async {
-    if (_busy || phase != ChatPhase.chatting) return;
-    _echo('Surprise me');
-    await _surprise();
-    if (nextField == 'must_visit') {
-      _spotsAnswered = true;
-      isFree ? _toBrief() : _advance();
+    if (isBusy || phase != ChatPhase.chatting) return;
+    final onStep = nextField == 'must_visit' && editingField == null;
+    _echo(onStep && !isFree ? 'Let Lemon pick' : 'Surprise me');
+    if (onStep) {
+      await _lemonPicksSpots();
+    } else {
+      await _surprise();
     }
   }
 
+  /// The traveller's own must-visits (typed or tapped), not Lemon's picks.
+  List<String> get _ownSpots => [
+        for (final m in mustVisit)
+          if (!m.byLemon) m.name
+      ];
+
+  /// On the spots step: "You pick" goes straight to the brief once Lemon has
+  /// picked, or asks first when the traveller already chose some.
+  Future<void> _lemonPicksSpots() async {
+    final own = _ownSpots;
+    if (own.isNotEmpty) {
+      spotsMixAsked = true;
+      _bot("You've already chosen ${_join(own)}. Should I add a few of my "
+          'own, or pick all of them myself? 🍋');
+      return;
+    }
+    await _surprise();
+    if (_disposed) return;
+    _finishSpotsStep();
+  }
+
+  /// "Add to mine" (keepMine) or "Pick them all" after Lemon's question.
+  Future<void> pickSpotsMix(bool keepMine) async {
+    if (isBusy || !spotsMixAsked) return;
+    _echo(keepMine ? 'Add to mine' : 'Pick them all');
+    await _answerMix(keepMine);
+  }
+
+  Future<void> _answerMix(bool keepMine) async {
+    spotsMixAsked = false;
+    if (!keepMine) {
+      // Removed for good: the transcript Lemon re-reads still names them.
+      for (final name in _ownSpots) {
+        _removedMustVisit.add(name.toLowerCase());
+      }
+      mustVisit.removeWhere((m) => !m.byLemon);
+    }
+    await _surprise();
+    if (_disposed) return;
+    _finishSpotsStep();
+  }
+
+  /// The spots step is answered: the brief (free) or the next step (guided).
+  void _finishSpotsStep() {
+    if (nextField != 'must_visit') {
+      _changed();
+      return;
+    }
+    _spotsAnswered = true;
+    isFree ? _toBrief() : _advance();
+  }
+
+  /// Lemon picks spots herself. The traveller waits behind her typing dots
+  /// until she has (DECISIONS 088): a list already on its way is awaited,
+  /// not asked for twice.
   Future<void> _surprise() async {
     spotsToLemon = true;
+    spotsMixAsked = false;
     final place = placeName;
     if (place == null) {
       _changed();
@@ -432,15 +529,25 @@ class LemonChatController extends ChangeNotifier {
           'and I\'ll pick some spots for you. ✨');
       return;
     }
-    if (spotsStatus == 'loading') {
-      _bot(
-          "Leave it to me! 🍋 I'll pick a few spots as soon as I've found them.");
+    _picking = true;
+    _changed();
+    SpotsResult result;
+    try {
+      final pending = spotsStatus == 'loading' ? _spotsLoad : null;
+      result = await (pending ??
+          _api.getPopularSpots(place, interests: interests));
+    } catch (_) {
+      result = SpotsResult(status: 'unavailable', destination: place);
+    } finally {
+      _picking = false;
+    }
+    if (_disposed || place != placeName) {
+      _changed();
       return;
     }
-    final result = await _api.getPopularSpots(place, interests: interests);
-    if (_disposed || place != placeName) return;
     if (result.status == 'ready' && result.spots.isNotEmpty) {
       spots = result.spots;
+      if (spotsStatus == 'loading') spotsStatus = 'ready';
     }
     _usePicks(result);
   }
@@ -455,6 +562,7 @@ class LemonChatController extends ChangeNotifier {
           'choose freely. ✨');
       return;
     }
+    final kept = _ownSpots;
     mustVisit.removeWhere((m) => m.byLemon);
     final added = <String>[];
     for (final spot in picked) {
@@ -466,8 +574,12 @@ class LemonChatController extends ChangeNotifier {
     _spotsOffered = true;
     _bot(added.isEmpty
         ? 'Those spots are already on your trip brief! 🍋'
-        : 'Leave it to me! 🍋 I picked ${_join(added)} for you. You\'ll find '
-            'them on your trip brief, and you can remove any you don\'t fancy. ✨');
+        : kept.isEmpty
+            ? 'Leave it to me! 🍋 I picked ${_join(added)} for you. You\'ll '
+                'find them on your trip brief, and you can remove any you '
+                'don\'t fancy. ✨'
+            : 'Done! 🍋 I kept ${_join(kept)} and added ${_join(added)}. '
+                'You\'ll find them all on your trip brief. ✨');
   }
 
   static String _join(List<String> items) => items.length < 2
@@ -532,37 +644,71 @@ class LemonChatController extends ChangeNotifier {
     return names.isEmpty ? null : names.take(maxMustVisit).toList();
   }
 
-  /// On the free-text spots step with no spots to show after all.
-  bool get _noSpotsOnStep =>
-      isFree &&
-      phase == ChatPhase.chatting &&
-      nextField == 'must_visit' &&
-      editingField == null &&
-      // A question about a place comes first; the brief follows its answer.
-      unfoundPlace == null &&
-      _unfoundQueue.isEmpty &&
-      !const ['idle', 'loading', 'ready'].contains(spotsStatus);
+  /// "Suggest some", "any ideas?", "what's popular?": the list, please.
+  static final suggestWords = RegExp(
+      r"^\W*((please\s+)?(suggest|recommend)(\s+me)?(\s+(some|a few|any))?"
+      r"(\s+(spots|places|ideas))?|(any|some|got any)?\s*(ideas|suggestions|"
+      r"recommendations)|what(['’]s| is| are)( (popular|good|famous|worth "
+      r"(seeing|visiting)|there|nice))( (there|to (see|do)|in (town|the city)))?|"
+      r"(show|give|tell)( me)?( some| the| a few)?( popular)? (spots|places|"
+      r"ideas)|i\s*(don['’]?t|do not) know|not sure|no idea|dunno|help me "
+      r"(choose|pick))(\W+(please|lemon|thanks))*\W*$",
+      caseSensitive: false);
 
-  /// Lemon was finding spots on the spots step and found none: she says so,
-  /// then shows the brief (DECISIONS 084).
-  void _leaveEmptySpotsStep() {
+  /// After Lemon's "add to yours, or pick them all?" (DECISIONS 088).
+  static final addToMineWords = RegExp(
+      r"^\W*(add( them)?( to mine| to my (list|spots|ones))?|add (a few|some|"
+      r"more)( of yours| of your own)?|add yours|both|keep (mine|my (spots|"
+      r"picks|ones))( and add( yours| some| a few)?)?)(\W+(please|thanks))*\W*$",
+      caseSensitive: false);
+  static final pickAllWords = RegExp(
+      r"^\W*(pick (them )?all( of them)?( yourself)?|pick all|start (fresh|"
+      r"over|again)|replace( them| mine)?|fresh( picks)?|all of them|all yours|"
+      r"your (own )?picks( only)?|you pick( them)? all)(\W+(please|thanks))*\W*$",
+      caseSensitive: false);
+
+  /// "Suggest some": the list now, or once it has loaded (the typing dots
+  /// show meanwhile). A second ask shows the next few.
+  void _suggestSpots() {
+    _spotsRequested = true;
+    if (_spotsOffered) {
+      _sayMoreSpots();
+      return;
+    }
+    if (spotsStatus == 'idle') _loadSpots();
     _offerSpots(beforeBrief: true);
-    _spotsAnswered = true;
-    _toBrief();
+    _changed();
   }
 
-  /// Lemon reaches the spots step: the list, or "let me find some".
+  /// "Suggest some" on the guided must-visit step.
+  void suggestSpots() {
+    if (isBusy || phase != ChatPhase.chatting || nextField != 'must_visit') {
+      return;
+    }
+    _echo('Suggest some');
+    _suggestSpots();
+  }
+
+  /// Whether the guided step shows the list's controls (Continue, Let Lemon
+  /// pick) rather than the first question's.
+  bool get spotsListAsked => _spotsRequested || _spotsOffered;
+
+  /// Lemon reaches the spots step: she asks first; the list comes only when
+  /// the traveller asks for ideas (DECISIONS 088). The spots keep loading
+  /// quietly meanwhile.
   void _askSpots() {
     if (spotsStatus == 'idle') _loadSpots();
     if (_spotsOffered) {
       _bot('Any other places you\'d love to see? 📍 Type them, or say no.');
-    } else if (spotsStatus == 'loading') {
-      _bot('Any places you\'d love to see in ${placeName ?? 'there'}? 📍 '
-          'Let me find some popular ones…');
     } else {
-      _offerSpots(beforeBrief: true);
+      _bot(spotsQuestion(placeName));
     }
   }
+
+  /// Lemon's first question on the spots step.
+  static String spotsQuestion(String? place) =>
+      "Any places you'd love to see in ${place ?? 'there'}? 📍 Type them, or "
+      'I can suggest some.';
 
   /// The spots step is done, or skipped: the brief (or what is still
   /// missing).
@@ -579,20 +725,32 @@ class LemonChatController extends ChangeNotifier {
     _changed();
   }
 
-  /// Typed on the spots step: "no", "surprise me" or places.
+  /// Typed on the spots step: "no", "suggest some", "you pick", the answer
+  /// to "add to yours?", or places.
   Future<bool> _spotsStepInput(String text) async {
+    if (spotsMixAsked) {
+      if (addToMineWords.hasMatch(text) || pickAllWords.hasMatch(text)) {
+        _echo(text);
+        await _answerMix(addToMineWords.hasMatch(text));
+        return true;
+      }
+      // Something else: the question lapses, their spots stay.
+      spotsMixAsked = false;
+    }
     if (spotsDone.hasMatch(text)) {
       _echo(text);
       _spotsAnswered = true;
       _toBrief();
       return true;
     }
+    if (suggestWords.hasMatch(text)) {
+      _echo(text);
+      _suggestSpots();
+      return true;
+    }
     if (_spotsToLemonWords.hasMatch(text)) {
       _echo(text);
-      await _surprise();
-      if (_disposed) return true;
-      _spotsAnswered = true;
-      _toBrief();
+      await _lemonPicksSpots();
       return true;
     }
     final names = spotNames(text);
@@ -607,6 +765,297 @@ class LemonChatController extends ChangeNotifier {
     _typedSpots = names;
     await _sendToLemon();
     return true;
+  }
+
+  // --- Free text, open-ended (DECISIONS 088) ---------------------------------
+
+  /// The short answers Lemon suggests under her latest question. Free text
+  /// only, and only shortcuts: each is understood typed as well, and they go
+  /// once the traveller types anything else.
+  List<String> get suggestedReplies {
+    if (!isFree || isBusy || error != null) return const [];
+    if (heldPlan != null) return const ['Show my plan', 'Stop here'];
+    if (phase == ChatPhase.done) {
+      return pendingPreview != null ? const ['Use this', 'Keep old'] : const [];
+    }
+    if (phase != ChatPhase.chatting) return const [];
+    if (switchOffer != null) return const ['Switch to guided', 'Keep typing'];
+    if (destinationOptions.isNotEmpty) {
+      return destinationOptions.take(4).toList();
+    }
+    if (unfoundPlace != null) {
+      return swappingUnfound ? const ['Skip it'] : const ['Swap it', 'Skip it'];
+    }
+    if (editingField == 'hotel') return const ['You pick', 'Keep it as is'];
+    if (editingField == 'must_visit') return const [];
+    if (editingField != null) return const ['Keep it as is'];
+    switch (nextField) {
+      case 'hotel':
+        return const ['You pick'];
+      case 'must_visit':
+        if (spotsMixAsked) return const ['Add to mine', 'Pick them all'];
+        if (findingSpots) return const [];
+        final done = mustVisit.isEmpty ? 'No thanks' : "That's all";
+        if (_spotsOffered) return ['You pick', done];
+        final none = _spotsRequested &&
+            const ['none', 'unavailable'].contains(spotsStatus);
+        return [if (!none) 'Suggest some', 'You pick', done];
+    }
+    return const [];
+  }
+
+  bool get _hotelAsked =>
+      phase == ChatPhase.chatting &&
+      (isFree
+          ? editingField == 'hotel' ||
+              (nextField == 'hotel' && editingField == null)
+          : nextField == 'hotel');
+
+  static final undoWords = RegExp(
+      r"^\W*(undo( that| it| the last change| please)?|revert( that| it)?|"
+      r"change it back|put it back)(\W+(please|lemon|thanks))*\W*$",
+      caseSensitive: false);
+  static final keepTypingWords = RegExp(
+      r"^\W*(keep (typing|going|chatting)|i['’]?ll keep typing|stay( here| in "
+      r"free text)?|no,? i['’]?ll type|free text is fine)(\W+(please|thanks))*\W*$",
+      caseSensitive: false);
+  static final useEditWords = RegExp(
+      r"^\W*(use (this|it|that|the new( one| day| stop)?)|looks good|"
+      r"(yes|yep|yeah|sure|ok(ay)?|great|perfect)(,? (use it|please))?|"
+      r"go with (it|this|that|the new( one)?))(\W+(please|thanks|lemon))*\W*$",
+      caseSensitive: false);
+  static final keepEditWords = RegExp(
+      r"^\W*(keep (old|the old( one| day| stop)?|it as it was|mine|it)|"
+      r"no|nope|nah|don['’]?t( use it)?|never ?mind)(\W+(thanks|please))*\W*$",
+      caseSensitive: false);
+  static final hotelToLemonWords = RegExp(
+      r"^\W*(you (pick|choose|decide)|up to you|lemon picks?|let lemon pick|"
+      r"surprise me|your (call|pick|choice)|not (sure|yet)|no idea|dunno|"
+      r"i\s*(don['’]?t|do not) know|(i )?haven['’]?t (booked|decided)( (one|"
+      r"yet|it))*|no( hotel)?( yet)?|nope|nah|skip( it)?|any(thing| hotel)? "
+      r"(is )?(fine|ok|okay)|whatever)(\W+(please|lemon|thanks|yet))*\W*$",
+      caseSensitive: false);
+  static final hotelYesWords = RegExp(
+      r"^\W*(yes|yep|yeah|yup|i have|we have|i did|we did|booked|already "
+      r"booked)(\W+(we have|i have|already|thanks))*\W*$",
+      caseSensitive: false);
+  static final keepAsIsWords = RegExp(
+      r"^\W*(keep it( as it is)?|never ?mind|cancel|no change|leave it( as it "
+      r"is)?|it['’]?s fine)(\W+(please|thanks))*\W*$",
+      caseSensitive: false);
+
+  /// "Let's go" and other plain requests to plan, anywhere in free text.
+  static final planGoWords = RegExp(
+      r"^\W*(let['’]?s go|let['’]?s do (it|this)|go( ahead)?|plan it|plan (my|the) "
+      r"trip|generate( it| my (itinerary|plan|trip))?|make (my|the) (plan|"
+      r"itinerary)|start planning)(\W+(please|lemon|now|thanks|then))*\W*$",
+      caseSensitive: false);
+
+  /// On the brief: a plain yes plans too.
+  static final briefYesWords = RegExp(
+      r"^\W*(yes|yep|yeah|yup|sure|ok(ay)?|looks (good|great|perfect)|"
+      r"all good|perfect|great|do it|ready|sounds good)(\W+(please|lemon|thanks|"
+      r"go ahead|plan it|let['’]?s go))*\W*$",
+      caseSensitive: false);
+
+  /// "Let's go": the plan when the brief is showing; otherwise what's still
+  /// needed, or the defaults for the details and the brief first. Never a
+  /// plan past an open question (DECISIONS 088).
+  Future<void> _typedGo(String text) async {
+    final missing = <String>[
+      if (destination == null) "where you're going",
+      if (destinationOptions.isNotEmpty) 'which ${destination ?? 'place'} you mean',
+      if (destination != null && (startDate == null || endDate == null))
+        'your travel dates',
+    ];
+    _user(text);
+    draft = '';
+    if (missing.isNotEmpty) {
+      _bot('Almost there! 🍋 I still need ${_join(missing)} first.');
+      return;
+    }
+    if (nextField == 'confirm') {
+      await _startPlan();
+      return;
+    }
+    if (hotelChoice == null) _defaultHotel();
+    if (!_spotsAnswered && !spotsToLemon) {
+      _spotsAnswered = true;
+      _spotsDefaulted = mustVisit.isEmpty;
+    }
+    _bot('Sure thing! Let me show you your trip brief first. 🎯');
+    _toBrief();
+  }
+
+  /// An unanswered hotel question: Lemon picks one after planning, and the
+  /// brief says so. The transcript gets the answer too, so the chat doesn't
+  /// ask again.
+  void _defaultHotel() {
+    _setLemonPicks();
+    _hotelDefaulted = true;
+    final at = _history.lastIndexWhere((t) => t.role == 'user');
+    _history.insert(at < 0 ? _history.length : at,
+        ChatTurn(role: 'user', content: 'Hotel: you pick'));
+  }
+
+  void _keepAsIs() {
+    editingField = null;
+    _editSnapshot = null;
+    _bot('No problem, I kept it as it was. 🍋');
+  }
+
+  _TripSnapshot _snapshot() => _TripSnapshot(
+        destination: destination,
+        destinationLabel: destinationLabel,
+        alternatives: List.of(destinationAlternatives),
+        startDate: startDate,
+        endDate: endDate,
+        travelers: travelers,
+        budgetLevel: budgetLevel,
+        interests: List.of(interests),
+        interestsAnswered: _interestsAnswered,
+        pace: pace,
+        mustVisit: List.of(mustVisit),
+        hotelChoice: hotelChoice,
+        tripHotel: tripHotel,
+        hotelDefaulted: _hotelDefaulted,
+        spotsAnswered: _spotsAnswered,
+        spotsToLemon: spotsToLemon,
+        inferred: Set.of(inferredFields),
+        key: _briefKey(),
+      );
+
+  /// "Undo that": the trip as it was before the latest change. The message
+  /// that made it leaves the transcript too, so the chat can't redo it.
+  void _undoLast() {
+    final before = _undoPoint;
+    _undoPoint = null;
+    if (before == null) {
+      _bot("There's nothing for me to undo right now. 🍋");
+      return;
+    }
+    final now = _snapshot();
+    final placeBefore = before.destinationLabel ?? before.destination;
+    if ((placeBefore ?? '').toLowerCase() != (placeName ?? '').toLowerCase()) {
+      destination = before.destination;
+      destinationLabel = before.destinationLabel;
+      destinationAlternatives = List.of(before.alternatives);
+      destinationOptions = [];
+      _clearUnfound();
+      spots = [];
+      spotsStatus = 'idle';
+      _spotsOffered = _spotsRequested = spotsMixAsked = false;
+      _spotsShown = 0;
+      _spotsToken++;
+      if (placeName != null) _loadSpots();
+    }
+    startDate = before.startDate;
+    endDate = before.endDate;
+    travelers = before.travelers;
+    budgetLevel = before.budgetLevel;
+    interests = List.of(before.interests);
+    _interestsAnswered = before.interestsAnswered;
+    pace = before.pace;
+    mustVisit
+      ..clear()
+      ..addAll(before.mustVisit);
+    hotelChoice = before.hotelChoice;
+    tripHotel = before.tripHotel;
+    _hotelDefaulted = before.hotelDefaulted;
+    _hotelCheckedName = tripHotel?.name.toLowerCase();
+    _spotsAnswered = before.spotsAnswered;
+    spotsToLemon = before.spotsToLemon;
+    inferredFields
+      ..clear()
+      ..addAll(before.inferred);
+    _dropLastUserTurn();
+    if (before.hotelChoice == null) {
+      // A hotel Lemon defaulted in that turn is taken back too.
+      final at = _history.lastIndexWhere(
+          (t) => t.role == 'user' && t.content == 'Hotel: you pick');
+      if (at >= 0) _history.removeAt(at);
+    }
+    editingField = null;
+    // What the trip is back to: the change, the other way round.
+    final what = _describeChanges(now);
+    _bot(what.isEmpty ? 'Done, I\'ve undone that. 🔁' : 'Done, back to $what. 🔁');
+    final was = nextField;
+    nextField = _freeNext();
+    if (nextField != was && nextField != 'confirm') {
+      nextField == 'must_visit' ? _askSpots() : _bot(_freeAsks[nextField]!);
+    }
+    _changed();
+  }
+
+  static const _budgetNames = {
+    'low': 'Budget-friendly',
+    'medium': 'Comfortable',
+    'high': 'Premium',
+  };
+
+  /// "3 to 7 March", or "28 March to 2 April".
+  static String dateRange(String start, String end) {
+    final s = DateTime.tryParse(start), e = DateTime.tryParse(end);
+    if (s == null || e == null) return '$start to $end';
+    if (s == e) return prettyDate(start);
+    return s.month == e.month && s.year == e.year
+        ? '${s.day} to ${prettyDate(end)}'
+        : '${prettyDate(start)} to ${prettyDate(end)}';
+  }
+
+  /// What differs between [other] and the trip now, in Lemon's words,
+  /// with the values it has now: "4 travelers and 5 to 9 March".
+  String _describeChanges(_TripSnapshot other) {
+    final a = other, b = _snapshot();
+    final parts = <String>[];
+    final placeA = a.destinationLabel ?? a.destination,
+        placeB = b.destinationLabel ?? b.destination;
+    if ((placeA ?? '').toLowerCase() != (placeB ?? '').toLowerCase() &&
+        placeB != null) {
+      parts.add(placeB);
+    }
+    if ((a.startDate != b.startDate || a.endDate != b.endDate) &&
+        b.startDate != null &&
+        b.endDate != null) {
+      parts.add(dateRange(b.startDate!, b.endDate!));
+    }
+    if (a.travelers != b.travelers && b.travelers != null) {
+      parts.add('${b.travelers} traveler${b.travelers == 1 ? '' : 's'}');
+    }
+    if (a.budgetLevel != b.budgetLevel && b.budgetLevel != null) {
+      parts.add('a ${_budgetNames[b.budgetLevel]} budget');
+    }
+    if (a.pace != b.pace && b.pace != null) {
+      parts.add('a ${paceName(b.pace)} pace');
+    }
+    String list(List<String> items) =>
+        (items.map((i) => i.toLowerCase()).toList()..sort()).join(',');
+    if (list(a.interests) != list(b.interests)) {
+      parts.add(b.interests.isEmpty
+          ? 'surprise-me interests'
+          : 'interests: ${b.interests.join(', ')}');
+    }
+    final namesA = {for (final m in a.mustVisit) m.name.toLowerCase()};
+    final namesB = {for (final m in b.mustVisit) m.name.toLowerCase()};
+    final added = [
+      for (final m in b.mustVisit)
+        if (!namesA.contains(m.name.toLowerCase())) m.name
+    ];
+    final removed = [
+      for (final m in a.mustVisit)
+        if (!namesB.contains(m.name.toLowerCase())) m.name
+    ];
+    if (added.isNotEmpty) parts.add('${_join(added)} added');
+    if (removed.isNotEmpty) parts.add('${_join(removed)} removed');
+    if (a.hotelChoice != b.hotelChoice ||
+        a.tripHotel?.name != b.tripHotel?.name) {
+      if (b.hotelChoice == 'own' && b.tripHotel != null) {
+        parts.add('staying at ${b.tripHotel!.name}');
+      } else if (b.hotelChoice == 'lemon') {
+        parts.add('my pick of hotel');
+      }
+    }
+    return _join(parts);
   }
 
   void setPace(String value) {
@@ -670,7 +1119,7 @@ class LemonChatController extends ChangeNotifier {
         'interests' => interests.isEmpty && !_interestsAnswered,
         'pace' => pace == null,
         'must_visit' => mustVisit.isEmpty,
-        'hotel' => hotelChoice == null,
+        'hotel' => hotelChoice == null || _hotelDefaulted,
         _ => false,
       };
 
@@ -836,12 +1285,13 @@ class LemonChatController extends ChangeNotifier {
     if (startDate == null || endDate == null) return 'dates';
     if (hotelChoice == null) return 'hotel';
     // The spots are their own step before the brief (DECISIONS 084): Lemon
-    // asks until the traveller says no. Skipped when there are none to show,
-    // when Lemon picks them, and once the brief has been shown.
+    // asks first, whatever the list holds, since places can be typed
+    // (DECISIONS 088). Skipped when Lemon picks them, for a whole country
+    // (she asks for a city instead), and once the brief has been shown.
     if (!_spotsAnswered &&
         !spotsToLemon &&
         nextField != 'confirm' &&
-        const ['idle', 'loading', 'ready'].contains(spotsStatus)) {
+        spotsStatus != 'too_broad') {
       return 'must_visit';
     }
     return 'confirm';
@@ -861,12 +1311,18 @@ class LemonChatController extends ChangeNotifier {
     if (isFree) {
       editingField = null;
       final before = nextField;
+      final opened = _editSnapshot;
+      _editSnapshot = null;
+      if (opened != null && opened.key != _briefKey()) _undoPoint = opened;
       nextField = _freeNext();
       if (nextField == 'confirm') {
-        _bot(before == 'confirm'
-            ? 'Got it! 🎯 Your trip brief is updated below.'
-            : 'Got it! 🎯');
-        _offerSpots(beforeBrief: true); // waited for the dates
+        // Says back what changed (DECISIONS 088).
+        final what = opened == null ? '' : _describeChanges(opened);
+        _bot(before != 'confirm'
+            ? 'Got it! 🎯'
+            : what.isEmpty
+                ? 'Got it! 🎯 Your trip brief is updated below.'
+                : 'Got it: $what. 🎯 Your trip brief is updated below.');
         if (before != 'confirm') _announceBrief();
       } else if (nextField == 'must_visit') {
         if (before != 'must_visit') _askSpots();
@@ -885,16 +1341,16 @@ class LemonChatController extends ChangeNotifier {
       'interests': 'What do you love doing on a trip? Pick a few! ✨',
       'pace': 'How full should each day be? 🧭',
       'hotel': 'Have you booked a hotel yet? 🏨 Type its name, or let me pick.',
-      'must_visit': spotsStatus == 'loading'
-          ? 'Any places you have to see? 📍 Let me find some popular ones…'
-          : 'Any places you have to see? 📍',
+      // Ask first; the list comes on "Suggest some" (DECISIONS 088).
+      'must_visit': "Any places you'd love to see in ${placeName ?? 'there'}? "
+          '📍 I can suggest some, or pick a few for you.',
       'confirm':
           "Here's your trip brief! 🎯 Have a look, then I'll plan it day by day.",
     };
     _bot(prompts[nextField]!);
     if (nextField == 'must_visit') {
       if (spotsStatus == 'idle') _loadSpots();
-      _offerSpots();
+      _offerSpots(); // only "too broad" goes at once
     }
   }
 
@@ -907,6 +1363,10 @@ class LemonChatController extends ChangeNotifier {
       if (interests.isEmpty && !_interestsAnswered)
         ('interests', 'surprise-me interests'),
       if (pace == null) ('a pace', 'a Balanced pace'),
+      // Questions left unanswered get their defaults (DECISIONS 088).
+      if (_hotelDefaulted) ("where you're staying", 'my own pick of hotel'),
+      if (_spotsDefaulted && mustVisit.isEmpty)
+        ('places you must see', 'no must-visits'),
     ];
     const join = _join;
     final guessed = [
@@ -961,7 +1421,7 @@ class LemonChatController extends ChangeNotifier {
           'dates' => 'When are you going? Tell me your travel dates.',
           'hotel' => 'Tell me your hotel, or let me pick one.',
           'must_visit' =>
-            'Tap or type any spots you\'d love to visit, or say no to see your trip brief.',
+            'Type any places you\'d love to see, ask me for ideas, or say no to see your trip brief.',
           null => 'Your itinerary is ready to explore.',
           _ => 'Tell me about your trip in your own words.',
         }
@@ -973,7 +1433,8 @@ class LemonChatController extends ChangeNotifier {
           'interests' => 'Choose a few interests below, or add your own.',
           'pace' => 'Choose how full each day should be below.',
           'hotel' => 'Type your hotel below, or let me pick one.',
-          'must_visit' => 'Pick any must-visit spots below, or skip.',
+          'must_visit' =>
+            'Ask me for ideas below, let me pick, or skip.',
           'confirm' => 'Your trip brief is ready to review below.',
           null => 'Your itinerary is ready to explore.',
           _ => 'Which city or region would you like to visit?',
@@ -1014,7 +1475,7 @@ class LemonChatController extends ChangeNotifier {
 
   Future<void> handleUserInput(String raw) async {
     final text = raw.trim();
-    if (_busy || error != null || (text.isEmpty && pendingPhotos.isEmpty)) {
+    if (isBusy || error != null || (text.isEmpty && pendingPhotos.isEmpty)) {
       return;
     }
     if (text.length > 600) {
@@ -1023,8 +1484,41 @@ class LemonChatController extends ChangeNotifier {
     }
     final links = readableLinks(text);
     if (pendingPhotos.isNotEmpty || links.isNotEmpty) {
+      _undoPoint = null;
       await _handleMedia(text, links);
       return;
+    }
+    // "Undo that": only right after a change (DECISIONS 088).
+    if (isFree && phase == ChatPhase.chatting && undoWords.hasMatch(text)) {
+      _echo(text);
+      _undoLast();
+      return;
+    }
+    _undoPoint = null;
+    // Every question Lemon asks takes a typed answer as well as its
+    // suggested reply (DECISIONS 088), checked here so it costs no model call.
+    if (phase == ChatPhase.chatting && destinationOptions.isNotEmpty) {
+      final option = destinationOptions
+          .where((o) => o.toLowerCase() == text.toLowerCase())
+          .firstOrNull;
+      if (option != null) {
+        pickDestination(option);
+        return;
+      }
+    }
+    if (switchOffer != null && keepTypingWords.hasMatch(text)) {
+      declineSwitch(text);
+      return;
+    }
+    if (phase == ChatPhase.done && pendingPreview != null) {
+      if (useEditWords.hasMatch(text)) {
+        acceptEdit(text);
+        return;
+      }
+      if (keepEditWords.hasMatch(text)) {
+        keepOldDay(text);
+        return;
+      }
     }
     if (isFree && wantsGuided.hasMatch(text)) {
       _echo(text);
@@ -1090,6 +1584,28 @@ class LemonChatController extends ChangeNotifier {
       }
       // Anything else is an ordinary message; Lemon asks again after it.
     }
+    // The hotel question in words: "you pick", "not sure", or "yes" (then
+    // the name). A name goes on as before.
+    if (_hotelAsked && unfoundPlace == null) {
+      if (hotelToLemonWords.hasMatch(text)) {
+        leaveHotelToLemon(said: text);
+        return;
+      }
+      if (hotelYesWords.hasMatch(text)) {
+        _echo(text);
+        _bot("Great! 🏨 What's the hotel's name? Add the area if you know it.");
+        return;
+      }
+    }
+    // A brief item opened by hand, closed again in words.
+    if (isFree &&
+        phase == ChatPhase.chatting &&
+        editingField != null &&
+        keepAsIsWords.hasMatch(text)) {
+      _echo(text);
+      _keepAsIs();
+      return;
+    }
     if (phase == ChatPhase.chatting &&
         (isFree ? editingField == 'hotel' : nextField == 'hotel')) {
       // The guided hotel step, or the brief's hotel row (DECISIONS 079).
@@ -1118,6 +1634,16 @@ class LemonChatController extends ChangeNotifier {
       if (_obviousNoise(text)) {
         _echo(text);
         _bot("Oops, I didn't catch that! 🍋 $_stepReminder");
+        return;
+      }
+      // "Let's go", "plan it" (and on the brief, "yes", "looks good"):
+      // the brief first, then the plan, never past a missing detail.
+      if (editingField == null &&
+          unfoundPlace == null &&
+          !spotsMixAsked &&
+          (planGoWords.hasMatch(text) ||
+              (nextField == 'confirm' && briefYesWords.hasMatch(text)))) {
+        await _typedGo(text);
         return;
       }
       if (nextField == 'must_visit' &&
@@ -1374,7 +1900,10 @@ class LemonChatController extends ChangeNotifier {
       if (plan != null) {
         _applyAfterPlan(result);
       } else if (isFree) {
+        // "Undo that" can take back what this turn changed (DECISIONS 088).
+        final before = _snapshot();
         await _applyFree(result);
+        if (!_disposed && before.key != _briefKey()) _undoPoint = before;
       } else {
         _applyGuided(result);
       }
@@ -1390,7 +1919,7 @@ class LemonChatController extends ChangeNotifier {
     }
     if (!_confirmTyped && !_disposed && phase == ChatPhase.chatting) {
       // Spots that arrived during the turn.
-      _noSpotsOnStep ? _leaveEmptySpotsStep() : _offerSpots();
+      _offerSpots();
     }
     if (_confirmTyped && !_disposed) {
       _confirmTyped = false;
@@ -1565,7 +2094,7 @@ class LemonChatController extends ChangeNotifier {
   }
 
   /// "Use this" on an edit preview: the new day replaces the old one.
-  void acceptEdit() {
+  void acceptEdit([String said = 'Use this']) {
     final preview = pendingPreview, plan = latestItinerary;
     if (_busy || preview == null || plan == null) return;
     preview.state = 'accepted';
@@ -1575,17 +2104,17 @@ class LemonChatController extends ChangeNotifier {
     final updated = plan.withDay(preview.newDay.withHotel(now?.hotel));
     latestItinerary = updated;
     itineraryNotifier.value = updated;
-    _echo('Use this');
+    _echo(said);
     _bot('Done! ✨ Day ${preview.edit.day} is updated in your itinerary.');
   }
 
   /// "Keep old" on an edit preview.
-  void keepOldDay() {
+  void keepOldDay([String said = 'Keep old']) {
     final preview = pendingPreview;
     if (_busy || preview == null) return;
     preview.state = 'kept';
     pendingPreview = null;
-    _echo('Keep old');
+    _echo(said);
     _bot('No problem! 😊 I kept day ${preview.edit.day} just as it was.');
   }
 
@@ -1644,6 +2173,8 @@ class LemonChatController extends ChangeNotifier {
     // The backend re-reads the whole transcript each turn; a value it now
     // leaves out keeps what the app already has.
     final briefBefore = _briefKey();
+    final snapshot = _snapshot();
+    final placeBefore = placeName;
     final namesBefore = {for (final m in mustVisit) m.name.toLowerCase()};
     final status = result.destinationStatus;
     final place = result.destination?.trim();
@@ -1713,7 +2244,35 @@ class LemonChatController extends ChangeNotifier {
         result.hotelChoice == 'lemon' &&
         hotelChoice != 'lemon') {
       _setLemonPicks();
+      _hotelDefaulted = false;
       lemonPicksHotel = true;
+    }
+    // Questions are invitations (DECISIONS 088): a hotel question the
+    // traveller passed over, or a "plan it" before the details, leaves the
+    // hotel to Lemon, and "plan it" skips the spots too. Not when the place
+    // just changed: the new place gets its own questions.
+    final samePlace =
+        (placeBefore ?? '').toLowerCase() == (placeName ?? '').toLowerCase();
+    final datesKnown = startDate != null && endDate != null;
+    var hotelDefaultedNow = false;
+    if (samePlace &&
+        datesKnown &&
+        hotelChoice == null &&
+        named == null &&
+        hotelProblem == null &&
+        (before == 'hotel' || result.ready)) {
+      _defaultHotel();
+      hotelDefaultedNow = true;
+    }
+    if (samePlace &&
+        datesKnown &&
+        result.ready &&
+        before != 'must_visit' &&
+        !_spotsAnswered &&
+        !spotsToLemon &&
+        hotelProblem == null) {
+      _spotsAnswered = true;
+      _spotsDefaulted = mustVisit.isEmpty;
     }
     nextField = _freeNext();
     final firstBrief = nextField == 'confirm' && before != 'confirm';
@@ -1790,8 +2349,8 @@ class LemonChatController extends ChangeNotifier {
 
     if (before == 'must_visit' &&
         (nextField == 'must_visit' || result.spotsToLemon)) {
-      await _afterSpotsTurn(
-          result, added, typedSpots, namesBefore, briefBefore);
+      await _afterSpotsTurn(result, added, typedSpots, namesBefore, briefBefore,
+          samePlace: samePlace);
       return;
     }
 
@@ -1829,7 +2388,22 @@ class LemonChatController extends ChangeNotifier {
       // On to the spots (DECISIONS 084): the model's reply would talk about
       // a brief that isn't showing yet. The hotel check has spoken already.
       if (lemonPicksHotel) _bot(_lemonPicksText);
+      // The hotel question was passed over for something else: that gets
+      // its answer, unless the reply only asks about the hotel again.
+      if (hotelDefaultedNow &&
+          !result.reply.toLowerCase().contains('hotel')) {
+        _botReply(result.reply);
+      }
       if (result.ready) _bot('Sure thing! Just one quick question first. 🍋');
+    } else if (before == 'confirm' &&
+        nextField == 'confirm' &&
+        result.intent == 'trip' &&
+        briefBefore != _briefKey()) {
+      // Says back what changed (DECISIONS 088).
+      final what = _describeChanges(snapshot);
+      _bot(what.isEmpty
+          ? "Got it! 🎯 I've updated your trip brief below."
+          : 'Got it: $what. 🎯 Your trip brief is updated below.');
     } else {
       _botReply(result.reply);
     }
@@ -1863,9 +2437,12 @@ class LemonChatController extends ChangeNotifier {
   }
 
   /// A message on the spots step that went to the chat: say what was added,
-  /// then ask again until the traveller says no (DECISIONS 084).
+  /// then ask for more until the traveller says no (DECISIONS 084). A
+  /// message about something else answers it with no must-visits: Lemon
+  /// replies, then shows the brief, never asking again (DECISIONS 088).
   Future<void> _afterSpotsTurn(LemonChatResult result, List<String> added,
-      List<String>? typed, Set<String> namesBefore, String briefBefore) async {
+      List<String>? typed, Set<String> namesBefore, String briefBefore,
+      {bool samePlace = true}) async {
     _heldForChange = false;
     if (result.spotsToLemon) {
       if (added.isNotEmpty) _bot('Added ${_join(added)} to your trip! 📍');
@@ -1892,7 +2469,16 @@ class LemonChatController extends ChangeNotifier {
     } else {
       // Something else about the trip: the model's answer.
       _botReply(result.reply);
-      said = briefBefore != _briefKey() ? "I've updated your trip! ✨" : '';
+      if (!samePlace) {
+        // A new place: its own spots question.
+        _askSpots();
+        return;
+      }
+      if (briefBefore != _briefKey()) _bot("I've updated your trip! ✨");
+      _spotsAnswered = true;
+      _spotsDefaulted = mustVisit.isEmpty;
+      _toBrief();
+      return;
     }
     if (result.ready) {
       // "...and plan it": the spots are done.
@@ -2090,12 +2676,12 @@ class LemonChatController extends ChangeNotifier {
   }
 
   /// "Keep typing" on Lemon's offer: no more offers for the same reason.
-  void declineSwitch() {
+  void declineSwitch([String said = 'Keep typing']) {
     if (_busy || switchOffer == null) return;
     _declined.add(switchOffer!);
     switchOffer = null;
     _misses = 0;
-    _echo('Keep typing');
+    _echo(said);
     _bot('Sure, keep typing! ✨ $_stepReminder');
   }
 
@@ -2190,6 +2776,7 @@ class LemonChatController extends ChangeNotifier {
   void cancelEdit() {
     if (_busy || editingField == null) return;
     editingField = null;
+    _editSnapshot = null;
     _changed();
   }
 
@@ -2209,6 +2796,8 @@ class LemonChatController extends ChangeNotifier {
     switchOffer = null;
     if (isFree) {
       editingField = null;
+      // To say what the edit changed, and to undo it (DECISIONS 088).
+      _editSnapshot = _snapshot();
       if (field == 'destination') {
         _clearPlace();
         nextField = 'destination';
@@ -2372,6 +2961,8 @@ class LemonChatController extends ChangeNotifier {
     hotelChoice = null;
     tripHotel = null;
     _hotelCheckedName = null;
+    _hotelDefaulted = false;
+    _undoPoint = _editSnapshot = null;
     spotsToLemon = false;
     heldPlan = _heldRequest = null;
     _clearUnfound();
@@ -2587,6 +3178,7 @@ class LemonChatController extends ChangeNotifier {
           placeId: h.placeId,
           source: 'user');
       hotelChoice = 'own';
+      _hotelDefaulted = false;
     } else {
       tripHotel = null;
       hotelChoice = null;
@@ -2626,11 +3218,14 @@ class LemonChatController extends ChangeNotifier {
     _afterHotel();
   }
 
-  /// "Let Lemon pick" on the guided step or the brief's hotel row.
-  void leaveHotelToLemon() {
-    if (_busy || phase != ChatPhase.chatting) return;
-    _user('Hotel: Lemon picks');
+  /// "Let Lemon pick" on the guided step or the brief's hotel row, or the
+  /// same in words ([said]: "you pick", "not sure").
+  void leaveHotelToLemon({String? said}) {
+    if (isBusy || phase != ChatPhase.chatting) return;
+    _user(said ?? 'Hotel: Lemon picks');
+    draft = '';
     _setLemonPicks();
+    _hotelDefaulted = false;
     error = null;
     _bot(_lemonPicksText);
     _afterHotel();
@@ -2695,4 +3290,39 @@ class StopMove {
   final String text;
   final ItineraryResponse before, after;
   const StopMove(this.text, this.before, this.after);
+}
+
+/// The trip's details at one moment: for "undo that" and for saying what a
+/// change did (DECISIONS 088).
+class _TripSnapshot {
+  final String? destination, destinationLabel, startDate, endDate;
+  final String? budgetLevel, pace, hotelChoice;
+  final List<String> alternatives, interests;
+  final int? travelers;
+  final List<MustVisitPlace> mustVisit;
+  final TripHotel? tripHotel;
+  final bool interestsAnswered, hotelDefaulted, spotsAnswered, spotsToLemon;
+  final Set<String> inferred;
+
+  /// The brief's values, as LemonChatController compares them.
+  final String key;
+  const _TripSnapshot(
+      {required this.destination,
+      required this.destinationLabel,
+      required this.alternatives,
+      required this.startDate,
+      required this.endDate,
+      required this.travelers,
+      required this.budgetLevel,
+      required this.interests,
+      required this.interestsAnswered,
+      required this.pace,
+      required this.mustVisit,
+      required this.hotelChoice,
+      required this.tripHotel,
+      required this.hotelDefaulted,
+      required this.spotsAnswered,
+      required this.spotsToLemon,
+      required this.inferred,
+      required this.key});
 }

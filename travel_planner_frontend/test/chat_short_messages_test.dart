@@ -1,5 +1,6 @@
-// DECISIONS 085: Lemon shows popular spots six at a time with "Show me more"
-// (button or typed) for only new ones; her step messages are short, with
+// DECISIONS 085, 088: Lemon shows popular spots six at a time (once the
+// traveller asks with "Suggest some") with "Show me more" (button or typed)
+// for only new ones; her step messages are short, with
 // the example in the text box; the chat scrolls only to the top of her newest
 // message; the header says "Your personal travel planner" and the brief's
 // lines use Outfit. Fake services only; never a live backend.
@@ -12,7 +13,8 @@ import 'package:travel_planner_frontend/models/chat_models.dart';
 import 'package:travel_planner_frontend/models/itinerary_models.dart';
 import 'package:travel_planner_frontend/widgets/chat_bubble.dart';
 
-import 'lemon_phase2_test.dart' show Phase2Api, paris, free, pumpPanel;
+import 'lemon_phase2_test.dart'
+    show Phase2Api, paris, free, pumpPanel, tapReply;
 
 /// Fourteen spots: batches of 6, 6 and 2.
 final manySpots = SpotsResult(status: 'ready', destination: 'Paris', spots: [
@@ -29,6 +31,7 @@ final manySpots = SpotsResult(status: 'ready', destination: 'Paris', spots: [
 List<ChatMessage> spotMessages(LemonChatController c) =>
     c.messages.where((m) => m.type == ChatMessageType.spots).toList();
 
+/// On the spots step: Lemon has asked and shown no list (DECISIONS 088).
 Future<LemonChatController> onSpotsStep() async {
   final api = Phase2Api()
     ..spots = manySpots
@@ -39,11 +42,21 @@ Future<LemonChatController> onSpotsStep() async {
   return c;
 }
 
+/// The traveller asked for ideas: the first six are in the chat.
+Future<LemonChatController> withList() async {
+  final c = await onSpotsStep();
+  await c.handleUserInput('Suggest some');
+  return c;
+}
+
 void main() {
   group('Spots six at a time', () {
-    test('The first list holds the six most popular', () async {
+    test('The first list holds the six most popular, once asked for', () async {
       final c = await onSpotsStep();
       addTearDown(c.dispose);
+      expect(c.nextField, 'must_visit');
+      expect(spotMessages(c), isEmpty, reason: 'she asks first');
+      await c.handleUserInput('Suggest some');
       expect(c.nextField, 'must_visit');
       final lists = spotMessages(c);
       expect(lists, hasLength(1));
@@ -58,7 +71,7 @@ void main() {
 
     test('Show me more sends only new spots, then says when none are left',
         () async {
-      final c = await onSpotsStep();
+      final c = await withList();
       addTearDown(c.dispose);
       c.moreSpots();
       expect(c.messages[c.messages.length - 2].text, 'Show me more');
@@ -81,7 +94,7 @@ void main() {
     });
 
     test('Typed "more" asks for the next batch; other words do not', () async {
-      final c = await onSpotsStep();
+      final c = await withList();
       addTearDown(c.dispose);
       for (final text in ['Show me more', 'more spots please', 'any more?']) {
         expect(LemonChatController.moreSpotsWords.hasMatch(text), isTrue,
@@ -97,7 +110,7 @@ void main() {
     });
 
     test('A picked spot stays picked', () async {
-      final c = await onSpotsStep();
+      final c = await withList();
       addTearDown(c.dispose);
       c.toggleSpot(manySpots.spots[1]);
       c.moreSpots();
@@ -116,6 +129,9 @@ void main() {
         await pumpPanel(tester, c, width: width);
         await c.handleUserInput('2 days in Paris');
         await tester.pumpAndSettle();
+        // No list until she is asked (DECISIONS 088).
+        expect(find.text('Spot 1'), findsNothing);
+        await tapReply(tester, 'Suggest some');
         final more = find.byKey(const ValueKey('show-more-spots'));
         await tester.ensureVisible(more);
         await tester.pumpAndSettle();
@@ -149,14 +165,18 @@ void main() {
       expect(c.inputHint, "Your hotel's name and area");
       c.nextField = 'confirm';
       expect(c.inputHint, 'Type something for Lemon');
+      // The spots step: no example until Lemon has shown some spots
+      // (DECISIONS 088 asks first); the plain hint says how to answer.
       final d = await onSpotsStep();
       addTearDown(d.dispose);
+      expect(d.inputHint, 'Place names, with a comma between each');
+      await d.handleUserInput('Suggest some');
       expect(d.inputHint, 'e.g. Spot 1, Spot 2');
     });
 
     test('Step questions are a sentence or two; the greeting stays warm',
         () async {
-      final c = await onSpotsStep();
+      final c = await withList();
       addTearDown(c.dispose);
       expect(c.messages.first.text, LemonChatController.greeting);
       final steps = c.messages
@@ -193,6 +213,7 @@ void main() {
       await pumpPanel(tester, c, width: 800);
       await c.handleUserInput('2 days in Paris');
       await tester.pumpAndSettle();
+      await tapReply(tester, 'No thanks'); // the spots question, then the brief
       final tagline =
           tester.widget<Text>(find.text('Your personal travel planner'));
       expect(tagline.style?.fontFamily, AppTheme.buttonFont);

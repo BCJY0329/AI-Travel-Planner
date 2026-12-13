@@ -133,7 +133,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Picked interests fill sky blue and turn bold, words only',
+  testWidgets('Picked interests turn navy with bold white words, words only',
       (tester) async {
     await panel(tester, field: 'interests');
     expect(find.byType(InterestPill), findsNWidgets(8));
@@ -149,7 +149,9 @@ void main() {
     await tester.pumpAndSettle();
     final food =
         find.ancestor(of: find.text('Food'), matching: find.byType(Material));
-    expect(tester.widget<Material>(food.first).color, AppTheme.cta);
+    // DECISIONS 089: picked chips are navy with white words.
+    expect(tester.widget<Material>(food.first).color, AppTheme.mainButton);
+    expect(tester.widget<Text>(find.text('Food')).style?.color, Colors.white);
     expect(weight(), FontWeight.w800);
     expect(find.text('1 picked · tap again to remove'), findsOneWidget);
     await tester.tap(find.text('Food'));
@@ -176,14 +178,17 @@ void main() {
     expect(card.width, lessThan(page.width));
   });
 
-  testWidgets('Explore places is filled with its outline colour',
+  testWidgets('Explore places is navy like every main button',
       (tester) async {
     await pumpAt(
         tester, 1440, DiscoverView(onOpenLemon: () {}, onSelectTab: (_) {}));
     final button = tester.widget<OutlinedButton>(find.ancestor(
         of: find.text('Explore places'),
         matching: find.byType(OutlinedButton)));
-    expect(button.style?.backgroundColor?.resolve({}), AppTheme.ctaEdge);
+    expect(button.style?.backgroundColor?.resolve({}), AppTheme.mainButton);
+    expect(button.style?.backgroundColor?.resolve({WidgetState.hovered}),
+        AppTheme.mainButtonHover);
+    expect(button.style?.foregroundColor?.resolve({}), Colors.white);
     expect(button.style?.elevation?.resolve({}), greaterThan(0));
   });
 }

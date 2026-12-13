@@ -4,7 +4,23 @@
 
 Source-inspected on 2026-10-08 against the current working tree. The initial review made no application fixes; subsequent repairs are recorded below, and the dated sections are chronological (later entries supersede earlier ones).
 
-**Open as of 2026-12-06 (after DECISIONS 080):** as below, plus KI-43 (chat restyle). DECISIONS 080 is tested with widget tests only and hasn't been seen in the running app.
+**Open as of 2026-12-13, later:** KI-44's "tests behind the code" is resolved: the 088 chat-flow tests are updated and pass (TESTING 2026-12-13, later). Four 088 behaviours wait on the user (TASKS 2026-12-13, later): same-name places hidden behind the guided-mode offer, a quiet hotel default after a failed hotel check, a first-message "plan it" still asking the spots question, and the undo wording.
+
+**Earlier, as of 2026-12-13:** unchanged by DECISIONS 090 (luggage icon removed, minimalist itinerary start page; tested and seen by the user, no new issues). 088 still has its chat-flow tests to update.
+
+**Earlier, as of 2026-12-12 (DECISIONS 088 and 089 in progress):** as below, plus KI-44. The 088 code is written but its tests aren't updated yet, so the frontend suite is expected to have failures until the next session (TASKS 2026-12-12).
+
+## Open-ended free text and navy buttons: known limits (KI-44) — 2026-12-12
+
+**Open (DECISIONS 088, 089).**
+- **Tests behind the code** (resolved 2026-12-13, later: tests updated, about 15 new ones; see TESTING). The 088 flow changes have no new tests. Existing free-text tests that expect the old spots step, the removed buttons or the old "Got it!" text haven't been updated. Treat 088 as untested until the next session.
+- **Typed answers are pattern matches.** Each suggested reply's typed form is an on-device regex ("you pick", "not sure", "add to mine", "let's go"…). Wording outside the patterns goes to the chat model as before, which may read it differently. "No" on the hotel question means Lemon picks; "yes" asks for the name.
+- **Passed-over questions default quietly.** If the traveller talks about something else, the hotel goes to Lemon and the spots to none, without asking again. The brief and Lemon's brief message say so, but someone who meant to answer later has to change it on the brief. A heuristic decides whether to show the model's reply in that turn: it's hidden if it mentions "hotel".
+- **"Undo that" is one step and short-lived.** It only works right after a change, until the next message. It doesn't cover planned itineraries (they have their own Undo), media findings or the spots step's taps.
+- **Motion not everywhere.** Dialog buttons and a few small buttons get the navy colours but not the hover lift and press shrink. The guided budget and pace option cards keep their pale selected state.
+- **Not seen in the running app.** Neither the navy look nor the new flow has been seen in the real app; only a scratch comparison copy of the colours was.
+
+**Earlier, as of 2026-12-06 (after DECISIONS 080):** as below, plus KI-43 (chat restyle). DECISIONS 080 is tested with widget tests only and hasn't been seen in the running app.
 
 ## Chat restyle: known limits (KI-43) — 2026-12-06
 

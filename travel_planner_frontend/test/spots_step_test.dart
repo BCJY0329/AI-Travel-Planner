@@ -1,7 +1,8 @@
-// The free-text spots step (DECISIONS 084): after the hotel, Lemon shows the
-// popular spots and asks until the traveller says no; only then the brief.
-// Typed spots split at commas. The brief's must-visit Change goes back to the
-// list. Fake services only; never a live backend.
+// The free-text spots step (DECISIONS 084, 088): after the hotel, Lemon asks
+// first and shows the popular spots only on "Suggest some"; typed spots keep
+// being asked about until the traveller says no; only then the brief. Typed
+// spots split at commas. The brief's must-visit Change goes back to the list.
+// Fake services only; never a live backend.
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -12,7 +13,7 @@ import 'package:travel_planner_frontend/models/chat_models.dart';
 import 'package:travel_planner_frontend/models/itinerary_models.dart';
 
 import 'lemon_phase2_test.dart'
-    show Phase2Api, paris, parisSpots, free, pumpPanel, reveal, said;
+    show Phase2Api, paris, parisSpots, free, pumpPanel, reveal, said, tapReply;
 
 /// Remembers what Lemon was sent; spots can be held back to look "loading".
 class StepApi extends Phase2Api {
@@ -107,9 +108,15 @@ void main() {
       await pumpEventQueue();
       expect(c.nextField, 'must_visit');
       expect(c.controlField, 'must_visit');
+      // Lemon asks first (DECISIONS 088): the list waits for "Suggest some",
+      // and the spots loading quietly meanwhile show no dots.
+      expect(c.spotsStatus, 'ready');
       expect(c.messages.where((m) => m.type == ChatMessageType.spots),
-          hasLength(1));
-      expect(said(c, 'type names with a comma between each'), isTrue);
+          isEmpty);
+      expect(c.findingSpots, isFalse);
+      expect(said(c, LemonChatController.spotsQuestion('Paris, France')),
+          isTrue);
+      expect(c.suggestedReplies, ['Suggest some', 'You pick', 'No thanks']);
       expect(said(c, 'Got it! 🎯'), isFalse);
       expect(briefShown(c), isFalse);
 
@@ -169,9 +176,14 @@ void main() {
       expect(c.mustVisit.map((m) => m.name), ['Eiffel Tower', 'Louvre Museum']);
       expect(c.controlField, 'confirm');
       expect(briefShown(c), isTrue);
+      // No list, and no "any other spots?" (DECISIONS 088).
+      expect(c.messages.where((m) => m.type == ChatMessageType.spots),
+          isEmpty);
+      expect(said(c, LemonChatController.moreSpotsQuestion), isFalse);
     });
 
-    test('Skip and Continue buttons end the step too', () async {
+    test('Typing "suggest some" shows the list; the step goes on after it',
+        () async {
       final api = StepApi()
         ..spots = parisSpots
         ..replies.add(paris());
@@ -179,6 +191,70 @@ void main() {
       addTearDown(c.dispose);
       await c.handleUserInput('2 days in Paris');
       await pumpEventQueue();
+      for (final words in ['any ideas?', 'not sure']) {
+        expect(LemonChatController.suggestWords.hasMatch(words), isTrue,
+            reason: words);
+      }
+      await c.handleUserInput('Suggest some');
+      expect(c.messages.where((m) => m.type == ChatMessageType.spots),
+          hasLength(1));
+      expect(c.nextField, 'must_visit');
+      expect(briefShown(c), isFalse);
+      expect(c.suggestedReplies, ['You pick', 'No thanks']);
+      await c.handleUserInput('No thanks');
+      expect(c.controlField, 'confirm');
+      expect(briefShown(c), isTrue);
+    });
+
+    for (final (answer, names) in [
+      ('Add to mine', ['Louvre Museum', 'Eiffel Tower']),
+      ('Pick them all', ['Eiffel Tower', 'Louvre Museum']),
+    ]) {
+      test('"You pick" after typed spots asks first; "$answer" answers',
+          () async {
+        final api = StepApi()
+          ..spots = parisSpots
+          ..replies.addAll([paris(), paris(mustVisit: [louvre])]);
+        final c = free(api);
+        addTearDown(c.dispose);
+        await c.handleUserInput('2 days in Paris');
+        await pumpEventQueue();
+        await c.handleUserInput('Louvre Museum');
+        expect(c.mustVisit.map((m) => m.name), ['Louvre Museum']);
+        await c.handleUserInput('You pick');
+        // She asks before picking over the traveller's own spot.
+        expect(c.spotsMixAsked, isTrue);
+        expect(c.suggestedReplies, ['Add to mine', 'Pick them all']);
+        expect(briefShown(c), isFalse);
+        await c.handleUserInput(answer);
+        expect(c.spotsMixAsked, isFalse);
+        expect(c.mustVisit.map((m) => m.name), names);
+        expect(
+            c.mustVisit.map((m) => m.byLemon),
+            answer == 'Add to mine' ? [false, true] : [true, true]);
+        // No "any other spots?" after "You pick": only the one asked when
+        // the typed Louvre was added.
+        expect(
+            c.messages
+                .where((m) =>
+                    m.text?.contains(LemonChatController.moreSpotsQuestion) ==
+                    true)
+                .length,
+            1);
+        expect(c.controlField, 'confirm');
+        expect(briefShown(c), isTrue);
+      });
+    }
+
+    test('Tapping spots and Continue ends the step too', () async {
+      final api = StepApi()
+        ..spots = parisSpots
+        ..replies.add(paris());
+      final c = free(api);
+      addTearDown(c.dispose);
+      await c.handleUserInput('2 days in Paris');
+      await pumpEventQueue();
+      await c.handleUserInput('Suggest some');
       c.toggleSpot(parisSpots.spots[2]);
       c.confirmSpots();
       expect(said(c, 'Must-visit: Notre-Dame de Paris'), isTrue);
@@ -186,7 +262,8 @@ void main() {
       expect(briefShown(c), isTrue);
     });
 
-    test('Still loading: typing dots, then the list when it comes', () async {
+    test('Still loading: no dots until "Suggest some", then the list',
+        () async {
       final api = StepApi()
         ..held = Completer()
         ..replies.add(paris());
@@ -194,8 +271,19 @@ void main() {
       addTearDown(c.dispose);
       await c.handleUserInput('2 days in Paris');
       expect(c.nextField, 'must_visit');
+      // She asks first: no dots and no list while the spots load quietly.
+      expect(c.findingSpots, isFalse);
+      expect(said(c, LemonChatController.spotsQuestion('Paris, France')),
+          isTrue);
+      expect(said(c, 'Let me find some popular ones'), isFalse);
+      expect(c.messages.where((m) => m.type == ChatMessageType.spots),
+          isEmpty);
+      await c.handleUserInput('Suggest some');
+      // Only now the traveller waits, behind the dots.
       expect(c.findingSpots, isTrue);
-      expect(said(c, 'Let me find some popular ones'), isTrue);
+      expect(c.suggestedReplies, isEmpty);
+      expect(c.messages.where((m) => m.type == ChatMessageType.spots),
+          isEmpty);
       api.held!.complete(parisSpots);
       await pumpEventQueue();
       expect(c.findingSpots, isFalse);
@@ -204,7 +292,8 @@ void main() {
       expect(briefShown(c), isFalse);
     });
 
-    test('None found after all: Lemon says so and shows the brief', () async {
+    test('None found after all: she still asks; "Suggest some" says so',
+        () async {
       final api = StepApi()
         ..held = Completer()
         ..replies.add(paris());
@@ -213,9 +302,40 @@ void main() {
       await c.handleUserInput('2 days in Paris');
       api.held!.complete(const SpotsResult(status: 'none', destination: ''));
       await pumpEventQueue();
+      // No skipping the question: places can still be typed (DECISIONS 088).
+      expect(c.nextField, 'must_visit');
+      expect(said(c, "I couldn't find popular spots"), isFalse);
+      expect(briefShown(c), isFalse);
+      await c.handleUserInput('Suggest some');
       expect(said(c, "I couldn't find popular spots"), isTrue);
+      expect(c.nextField, 'must_visit');
+      await c.handleUserInput('No thanks');
       expect(c.controlField, 'confirm');
       expect(briefShown(c), isTrue);
+    });
+
+    test('Answering something else passes over the question, with no re-ask',
+        () async {
+      final api = StepApi()
+        ..spots = parisSpots
+        ..replies.addAll([paris(), paris(travelers: 3)]);
+      final c = free(api);
+      addTearDown(c.dispose);
+      await c.handleUserInput('2 days in Paris');
+      await pumpEventQueue();
+      await c.handleUserInput('actually 3 of us');
+      expect(c.travelers, 3);
+      expect(c.mustVisit, isEmpty);
+      expect(c.controlField, 'confirm');
+      expect(briefShown(c), isTrue);
+      expect(c.messages.where((m) => m.type == ChatMessageType.spots),
+          isEmpty);
+      expect(
+          c.messages
+              .where((m) =>
+                  m.text == LemonChatController.spotsQuestion('Paris, France'))
+              .length,
+          1);
     });
   });
 
@@ -231,10 +351,12 @@ void main() {
         await tester.enterText(find.byType(TextField), '2 days in Paris');
         await tester.testTextInput.receiveAction(TextInputAction.send);
         await tester.pumpAndSettle();
-        await reveal(tester, find.text('Skip for now'));
-        expect(find.text('Surprise me'), findsWidgets);
-        await tester.tap(find.text('Skip for now'));
-        await tester.pumpAndSettle();
+        // The suggested replies (DECISIONS 088): ask for the list, then pass.
+        await reveal(tester, find.text('Suggest some'));
+        expect(find.text('You pick'), findsOneWidget);
+        await tapReply(tester, 'Suggest some');
+        expect(find.text('Louvre Museum'), findsWidgets);
+        await tapReply(tester, 'No thanks');
         expect(c.controlField, 'confirm', reason: 'width $width');
 
         final change = find.bySemanticsLabel('Change must-visit spots');
@@ -280,6 +402,8 @@ void main() {
       await tester.enterText(find.byType(TextField), '2 days in Paris');
       await tester.testTextInput.receiveAction(TextInputAction.send);
       await tester.pumpAndSettle();
+      // Never asked for the list: nothing in the chat to go back to.
+      await tapReply(tester, 'No thanks');
       final change = find.bySemanticsLabel('Change must-visit spots');
       await reveal(tester, change);
       await tester.tap(change);

@@ -2,10 +2,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import '../../config/app_theme.dart';
+import '../../widgets/press_feedback.dart';
 import '../../config/discover_content.dart';
 import '../../widgets/focus_ring.dart';
 import '../../widgets/gentle_reveal.dart';
-import '../../widgets/hover_lift.dart';
 import '../../widgets/lemon_motion.dart';
 import '../../widgets/page_parts.dart';
 import '../../models/itinerary_models.dart';
@@ -53,7 +53,7 @@ class DiscoverView extends StatelessWidget {
                               const Icon(Icons.map_outlined,
                                   color: AppTheme.primary),
                               Text(
-                                  '${activeItinerary!.destination} · ${activeItinerary!.days.length} day${activeItinerary!.days.length == 1 ? '' : 's'}',
+                                  '${activeItinerary!.destination} Â· ${activeItinerary!.days.length} day${activeItinerary!.days.length == 1 ? '' : 's'}',
                                   style: const TextStyle(
                                       fontFamily: AppTheme.tripHeadingFont,
                                       fontSize: 16,
@@ -62,7 +62,7 @@ class DiscoverView extends StatelessWidget {
                                 const Chip(label: Text('Demo itinerary')),
                               TextButton(
                                   onPressed: () => onSelectTab(4),
-                                  child: const Text('Continue your trip →')),
+                                  child: const Text('Continue your trip â†’')),
                             ])))
               ],
               const SizedBox(height: 72),
@@ -204,31 +204,29 @@ class _HeroState extends State<_Hero> {
                   GentleReveal(
                       delay: const Duration(milliseconds: 320),
                       child: Wrap(spacing: 12, runSpacing: 12, children: [
-                        HoverLift(
-                            child: ElevatedButton.icon(
+                        PressFeedback(
+                            child: ElevatedButton(
                                 onPressed: widget.onOpenLemon,
                                 style: planWithLemonStyle(
                                     padding: const EdgeInsets.symmetric(
                                         horizontal: 26, vertical: 18)),
-                                icon:
-                                    const Icon(Icons.luggage_rounded, size: 19),
-                                label: const Text('Plan a trip with Lemon'))),
-                        HoverLift(
+                                child: const Text('Plan a trip with Lemon'))),
+                        PressFeedback(
                             child: OutlinedButton.icon(
                                 onPressed: widget.onExplore,
                                 iconAlignment: IconAlignment.end,
-                                // Filled with its own outline colour and
-                                // a solid shadow, like the other buttons
-                                // (DECISIONS 057).
+                                // Navy with white words, like every main
+                                // blue button (DECISIONS 057, 089).
                                 style: OutlinedButton.styleFrom(
-                                        backgroundColor: AppTheme.ctaEdge,
-                                        shadowColor: AppTheme.ctaShadow,
+                                        foregroundColor: Colors.white,
+                                        shadowColor: AppTheme.mainButtonShadow,
                                         padding: const EdgeInsets.symmetric(
                                             horizontal: 24, vertical: 18),
                                         textStyle: AppTheme.buttonText(
                                             size: 16, weight: FontWeight.w700))
                                     .copyWith(
-                                        elevation: AppTheme.solidElevation()),
+                                        elevation: AppTheme.solidElevation(),
+                                        backgroundColor: AppTheme.mainFill()),
                                 icon: const Icon(Icons.arrow_forward, size: 18),
                                 label: const Text('Explore places'))),
                       ])),
@@ -923,7 +921,7 @@ class _ReadyBand extends StatelessWidget {
               Text('Lemon is one tap away, from any page.',
                   style: TextStyle(color: AppTheme.sorbetInk, fontSize: 16)),
             ]);
-        final button = HoverLift(
+        final button = PressFeedback(
             child: ElevatedButton.icon(
                 onPressed: onOpenLemon,
                 iconAlignment: IconAlignment.end,
@@ -970,7 +968,7 @@ class _Credits extends StatelessWidget {
                 fontSize: 13,
                 fontWeight: FontWeight.w700)),
         const SizedBox(height: 4),
-        Text(DiscoverContent.credits.join(' · '),
+        Text(DiscoverContent.credits.join(' Â· '),
             style: const TextStyle(
                 color: AppTheme.textSecondary, fontSize: 12.5, height: 1.6)),
       ]);

@@ -131,8 +131,6 @@ class ChatBubbleWidget extends StatelessWidget {
                 child: ElevatedButton(
                   onPressed: () => onPickDate(message.minDate),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: AppTheme.cta,
-                    foregroundColor: AppTheme.ctaInk,
                     padding:
                         const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                     shape: RoundedRectangleBorder(

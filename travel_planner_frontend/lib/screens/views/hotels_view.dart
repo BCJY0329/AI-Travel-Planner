@@ -1,6 +1,7 @@
 import '../../widgets/map_action.dart';
 import 'package:flutter/material.dart';
 import '../../config/app_theme.dart';
+import '../../widgets/press_feedback.dart';
 import '../../config/discover_content.dart';
 import '../../models/itinerary_models.dart' show HotelStay, TripHotel;
 import '../../models/travel_models.dart';
@@ -215,13 +216,15 @@ class _HotelsViewState extends State<HotelsView> {
                     _search();
                   }
                 })));
-    final button = ElevatedButton.icon(
+    final button = PressFeedback(
+        enabled: !_isLoading,
+        child: ElevatedButton.icon(
         onPressed: _isLoading ? null : _search,
         icon: const Icon(Icons.search_rounded, size: 20),
         label: const Text('Find Hotels'),
         style: ElevatedButton.styleFrom(
             padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 22),
-            textStyle: AppTheme.buttonText(size: 16)));
+            textStyle: AppTheme.buttonText(size: 16))));
     return LayoutBuilder(builder: (context, box) {
       if (searchRowFits(context, box.maxWidth, 700)) {
         return Row(children: [

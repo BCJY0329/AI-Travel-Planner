@@ -6,7 +6,7 @@ import 'package:travel_planner_frontend/models/chat_models.dart';
 import 'package:travel_planner_frontend/models/itinerary_models.dart';
 import 'package:travel_planner_frontend/screens/views/itinerary_view.dart';
 
-import 'lemon_free_mode_test.dart' show QueueLemonApi, free, said, startIso, endIso;
+import 'lemon_free_mode_test.dart' show QueueLemonApi, free, noSpots, said, startIso, endIso;
 import 'travel_legs_test.dart' show placed, plan;
 
 const tooFar = ReachWarning(
@@ -257,6 +257,7 @@ void main() {
     final c = free(api);
     addTearDown(c.dispose);
     await c.handleUserInput('Kyoto for 4 days');
+    await noSpots(c);
     await c.confirmTrip();
     expect(
         said(c,

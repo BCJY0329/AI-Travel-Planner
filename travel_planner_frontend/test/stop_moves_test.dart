@@ -10,7 +10,7 @@ import 'package:travel_planner_frontend/models/chat_models.dart';
 import 'package:travel_planner_frontend/models/itinerary_models.dart';
 import 'package:travel_planner_frontend/screens/views/itinerary_view.dart';
 
-import 'lemon_free_mode_test.dart' show QueueLemonApi, free, said, startIso, endIso;
+import 'lemon_free_mode_test.dart' show QueueLemonApi, free, noSpots, said, startIso, endIso;
 
 ItineraryActivity at(String time, String name) =>
     ItineraryActivity(time: time, activity: 'Visit $name', location: name);
@@ -57,6 +57,8 @@ Future<LemonChatController> withPlan(TwoDayApi api) async {
       nextField: 'confirm'));
   final c = free(api);
   await c.handleUserInput('Kyoto for 4 days');
+  // Lemon asks about places before the brief (DECISIONS 088).
+  await noSpots(c);
   await c.confirmTrip();
   return c;
 }

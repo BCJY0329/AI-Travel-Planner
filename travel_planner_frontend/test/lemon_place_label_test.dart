@@ -7,7 +7,8 @@ import 'package:travel_planner_frontend/models/chat_models.dart';
 import 'package:travel_planner_frontend/services/chat_settings.dart';
 
 import 'lemon_free_mode_test.dart'
-    show QueueLemonApi, free, pumpPanel, startIso, endIso;
+    show QueueLemonApi, free, noSpots, pumpPanel, startIso, endIso;
+import 'package:travel_planner_frontend/widgets/chat_parts.dart';
 
 LemonChatResult paris({List<String> alternatives = const []}) =>
     LemonChatResult(
@@ -44,6 +45,9 @@ void main() {
     addTearDown(c.dispose);
     await c.handleUserInput('Paris for 4 days');
     expect((c.destination, c.placeName), ('Paris', 'Paris, France'));
+    // The spots question first, then the brief (DECISIONS 088).
+    expect(c.nextField, 'must_visit');
+    await noSpots(c);
     await c.confirmTrip();
     expect(api.planned!.destination, 'Paris, France');
     expect(c.latestTrip!.destination, 'Paris, France');
@@ -62,6 +66,7 @@ void main() {
     final c = free(api);
     addTearDown(c.dispose);
     await c.handleUserInput('Kyoto');
+    await noSpots(c);
     await c.confirmTrip();
     expect(api.planned!.destination, 'Kyoto');
   });
@@ -72,6 +77,7 @@ void main() {
     final c = free(api);
     addTearDown(c.dispose);
     await c.handleUserInput('Paris');
+    await noSpots(c);
     c.pickDestination('Paris, Texas, United States');
     expect(api.chats, 1);
     expect(c.placeName, 'Paris, Texas, United States');
@@ -121,6 +127,9 @@ void main() {
     await tester.enterText(find.byType(TextField), 'Paris');
     await tester.testTextInput.receiveAction(TextInputAction.send);
     await tester.pumpAndSettle();
+    // On to the brief: "No thanks" to the spots question (DECISIONS 088).
+    await tester.tap(find.widgetWithText(SuggestedReply, 'No thanks'));
+    await tester.pumpAndSettle();
     expect(find.text('Paris, France'), findsOneWidget);
     expect(find.text('Not this one?'), findsNothing);
   });
@@ -138,6 +147,8 @@ void main() {
       await pumpPanel(tester, c, width: width);
       await tester.enterText(find.byType(TextField), 'Paris');
       await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(SuggestedReply, 'No thanks'));
       await tester.pumpAndSettle();
       expect(find.text('Paris, France'), findsOneWidget);
       await tester.ensureVisible(find.text('Not this one?'));
@@ -164,6 +175,9 @@ void main() {
     await pumpPanel(tester, c);
     await tester.enterText(find.byType(TextField), 'Paris');
     await tester.testTextInput.receiveAction(TextInputAction.send);
+    await tester.pumpAndSettle();
+    // On to the brief: "No thanks" to the spots question (DECISIONS 088).
+    await tester.tap(find.widgetWithText(SuggestedReply, 'No thanks'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Not this one?'));
     await tester.pumpAndSettle();

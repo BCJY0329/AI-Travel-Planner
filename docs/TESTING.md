@@ -1,6 +1,36 @@
 # Testing and verification
 
-## Current status — 2026-12-08 (DECISIONS 081 to 085)
+## Current status — 2026-12-13, later (088 chat-flow tests updated)
+
+- **Baseline (before the updates):** `flutter analyze --no-pub` clean; full `flutter test --no-pub` **245 passed, 77 failed** (same at `--concurrency=1`). 76 failures came from nine chat-flow files that also fail alone; seven other files (page_colours, chat_restyle, lemon_media, lemon_personality_ui, lemon_redesign, flights_same_airport, flights_view) showed failures only in the full run and pass alone, so they were spillover. The 77th was `reach_warnings_test` "Lemon mentions time clashes…".
+- **Passed, each file run alone after the updates:** lemon_phase2 50, spots_step 15, chat_short_messages 13, chat_pacing 6, lemon_free_mode 23, hotel_first 18, hotel_test 18, lemon_place_label 11, stop_moves 18, reach_warnings 14; 0 failed.
+- **Full suite after the updates:** **336 passed, 1 failed** (`reach_warnings_test`, the same unanswered spots question). Fixed with one line (`noSpots`), then the file passed alone (14 of 14). The full suite **was not rerun** after that one-line fix; expected total 337 of 337.
+- **Passed:** `flutter analyze --no-pub` clean after all changes.
+- **Not run:** backend tests (no backend change), `flutter build web`. Not seen in the running app.
+- Four open questions about the flow are in TASKS 2026-12-13 (later); the tests follow the current code.
+
+## Earlier — 2026-12-13 (luggage icon, DECISIONS 090)
+
+- **Passed:** `flutter analyze --no-pub` clean after each change.
+- **Passed:** `page_colours_test`, `page_redesign_test`, `lemon_redesign_test`, `country_photo_test` and `chat_polish_test`: **63 passed, 0 failed**, run three times (after the luggage removal, after option B, after the centred layout and steps row). This includes the three navy colour tests from 2026-12-12 that hadn't been rerun.
+- **Updated test:** `page_colours_test` "Pre-plan itinerary is the sand page" at 360, 800 and 1440 px now expects "What Lemon will ask" with the five steps (Where, When, Your hotel, Must-sees, The rest), no "Your days will appear here", one `PulseRing`, the sand button, and that tapping it opens Lemon.
+- **Failed, expected (088, not today's changes):** an earlier run today over the 11 test files that mention the pages also ran the chat-flow suites: **142 passed, 46 failed**, all in suites that expect the old free-text flow (`hotel_first_test` and others). No test looks at the removed icon or the old start page's cards.
+- **Not run:** the full `flutter test --no-pub` suite, backend tests (no backend change today), `flutter build web`.
+- **Seen in the running app by the user:** the new itinerary start page (centred, five coloured steps), approved. The luggage-free Discover button wasn't specifically checked.
+
+## Earlier — 2026-12-12 (DECISIONS 088 and 089, in progress)
+
+- **Passed:** `flutter analyze --no-pub` clean after all 088 and 089 changes.
+- **Failed, then fixed but not rerun:** a full `flutter test --no-pub` run after the 089 colour changes, before the 088 flow changes, gave **319 passed, 3 failed**. All three expected the old sky-blue colours:
+  - `chat_polish_test` "Explore places is filled with its outline colour";
+  - `chat_polish_test` "Picked interests fill sky blue…";
+  - `page_colours_test` "Search pages are sky blue…".
+
+  They now expect navy (`page_colours_test` reads the theme's fill through a new `effectiveFill` helper). They have **not been rerun**.
+- **Failed, expected:** the full suite after the 088 flow changes, run once at the end of the session: **75 failed**. Only the last lines of the output were kept, so the pass count isn't known; the failures shown include `chat_short_messages_test` "Step examples are in the placeholder" and "A picked spot stays picked". These are tests written for the old flow (spots list shown at once, the removed free-text buttons, the old texts), and the old colour tests are among those run. Next session: rerun with the full output and update them (TASKS 2026-12-12). No new tests yet. Backend unchanged, not rerun. Not seen in the running app; web build not run.
+- **Seen, outside the app:** a scratch copy of the frontend with a Now/A/B/C button switcher was built (`flutter build web`) and served locally for the user's comparison. It was analyze-clean, but I didn't look at its screens.
+
+## Earlier — 2026-12-08 (DECISIONS 081 to 085)
 
 - Frontend (085): `flutter analyze --no-pub` clean; **315 passed, 0 failed** (the full run had one failure in the new file, a wrong expected place label in the test, fixed and that file rerun: 11 of 11). New `test/chat_short_messages_test.dart` (11): the first list is the 6 most popular; "Show me more" sends only new ones (6, then the last 2) and then "That's all…"; typed "more" phrases (and "no more", "nope" not); a picked spot stays picked; at 360, 800 and 1440 px the button is under the newest list only and goes once all are shown; step placeholders; the one greeting (`greeting`, both modes), and Lemon's other messages are under 130 characters with no inline examples (greeting change rerun: 315 of 315, analyze clean; `lemon_free_mode_test` now expects the one greeting); the bubble gaps, 14 px for a new sender and 6 px within a run (2 more tests: **317 passed, 0 failed**, analyze clean); a long reply is on screen from its top; the header tagline and the brief's Dates row use Outfit. Updated for the new texts, colour and timing: `chat_pacing`, `chat_polish`, `chat_restyle`, `hotel_first`, `lemon_free_mode`, `lemon_phase2`, `page_colours`, `spots_step`. **Not tested:** the "scrolled up by hand, don't pull down" rule (source only). `dart format` also rewrapped some untouched lines in the changed files. Not seen in the running app; `flutter build web --no-pub` passes.
 - Place names (087): backend **320 passed, 0 failed** (venv); new `test_grounded_plan` test: "seaife busan aquarium", "Sealife Busan Aquarium", "aquarim", "Yonggungsa", "Cultre" match; "Busan Citizens Park", "Tokyo Tower" vs "Kyoto Tower", "Seaside Busan Aquarium" do not; earlier 071 rejections still pass. Frontend **322 passed**, analyze clean; the swap-step order is not covered by a test (source-inspected). Geoapify's live answer for the misspelt name was not checked.

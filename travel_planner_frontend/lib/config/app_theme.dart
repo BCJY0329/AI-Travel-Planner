@@ -49,6 +49,9 @@ class AppTheme {
   static const motionStandard = Duration(milliseconds: 300);
   static const motionEntrance = Duration(milliseconds: 400);
   static const motionCurve = Curves.easeOutCubic;
+  // Buttons (DECISIONS 089): the hover shade fades in, a press springs back.
+  static const motionHover = Duration(milliseconds: 150);
+  static const motionPress = Duration(milliseconds: 100);
   // Calm Sky Blue, lemon and warm sand on cream, balanced 60/30/10:
   // - 60% warm neutrals (cream page, [sorbet], [sand]) carry Lemon's halo,
   //   her tips, step numbers, tags and badges;
@@ -88,6 +91,51 @@ class AppTheme {
   // Outline for the pale partner buttons: one step deeper than [cta] so
   // the edge holds on white and on the pale tints.
   static const Color ctaEdge = Color(0xFF9CC2EA);
+
+  // Main buttons are navy with white words (DECISIONS 089): the pale sky
+  // blue blended into the cream page. One shade deeper on hover and press.
+  static const Color mainButton = Color(0xFF23395B); // white text 11.6:1
+  static const Color mainButtonHover = Color(0xFF2C4870);
+  static const Color mainButtonPressed = Color(0xFF1A2C47);
+  static const Color mainButtonShadow = Color(0x9923395B);
+  static const Color partnerShadow = Color(0x4D23395B);
+  static const Color disabledButton = Color(0xFFE4E7EB);
+
+  /// A main button's fill for its state.
+  static WidgetStateProperty<Color?> mainFill() =>
+      WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.disabled)
+          ? disabledButton
+          : s.contains(WidgetState.pressed)
+              ? mainButtonPressed
+              : s.contains(WidgetState.hovered)
+                  ? mainButtonHover
+                  : mainButton);
+
+  /// A pale partner button's fill: [ctaSoft], a shade deeper on hover and
+  /// another on press.
+  static WidgetStateProperty<Color?> partnerFill([Color rest = ctaSoft]) =>
+      WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.disabled)
+          ? disabledButton
+          : s.contains(WidgetState.pressed)
+              ? cta
+              : s.contains(WidgetState.hovered)
+                  ? skyBlue
+                  : rest);
+
+  /// A chip's words: white once picked (navy fill), otherwise dark.
+  static final WidgetStateColor chipInk = WidgetStateColor.resolveWith(
+      (s) => s.contains(WidgetState.selected) ? Colors.white : textPrimary);
+
+  /// A chip's small second line (counts): softer, also on navy.
+  static final WidgetStateColor chipNote = WidgetStateColor.resolveWith((s) =>
+      s.contains(WidgetState.selected) ? const Color(0xFFDCE6F2) : textSecondary);
+
+  /// The fills change colour themselves, so Material's hover tint stays off;
+  /// a press keeps a faint ripple.
+  static final WidgetStateProperty<Color?> quietOverlay =
+      WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.pressed)
+          ? Colors.black.withValues(alpha: .06)
+          : Colors.transparent);
 
   // Warm neutrals for Lemon's voice and quiet details.
   static const Color sorbet = Color(0xFFFBF6E3);
@@ -316,30 +364,39 @@ class AppTheme {
         margin: EdgeInsets.zero,
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
+        // Navy with white words, a navy-tinted shadow that deepens on hover
+        // (DECISIONS 089).
         style: ElevatedButton.styleFrom(
-          backgroundColor: cta,
-          foregroundColor: ctaInk,
-          shadowColor: ctaShadow,
+          foregroundColor: Colors.white,
+          disabledForegroundColor: textSecondary,
+          shadowColor: mainButtonShadow,
           padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
           minimumSize: const Size(64, 48),
           shape: const StadiumBorder(),
           textStyle: buttonText(),
-        ).copyWith(side: focusOutline(), elevation: solidElevation()),
+        ).copyWith(
+            side: focusOutline(),
+            elevation: solidElevation(),
+            backgroundColor: mainFill(),
+            overlayColor: quietOverlay),
       ),
-      // Partner buttons: pale sky blue with a deeper sky edge and a faint shadow, so
-      // they read as pressable without competing with the filled action.
+      // Partner buttons: pale sky blue with navy words and a faint shadow, no
+      // outline (DECISIONS 089), so they read as pressable without competing
+      // with the navy action.
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          backgroundColor: ctaSoft,
           foregroundColor: ctaInk,
-          shadowColor: ctaShadow,
+          disabledForegroundColor: textSecondary,
+          shadowColor: partnerShadow,
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
           minimumSize: const Size(64, 44),
           shape: const StadiumBorder(),
           textStyle: buttonText(size: 14, weight: FontWeight.w700),
         ).copyWith(
-            side: focusOutline(const BorderSide(color: ctaEdge, width: 1.5)),
-            elevation: solidElevation(rest: 1, hover: 3)),
+            side: focusOutline(BorderSide.none),
+            elevation: solidElevation(rest: 1, hover: 3),
+            backgroundColor: partnerFill(),
+            overlayColor: quietOverlay),
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
@@ -349,18 +406,22 @@ class AppTheme {
       ),
       iconButtonTheme:
           IconButtonThemeData(style: ButtonStyle(side: focusOutline())),
+      // A picked chip turns navy with white words, like the main buttons
+      // (DECISIONS 089).
       chipTheme: ChipThemeData(
         backgroundColor: surface,
-        selectedColor: skyBlue,
-        checkmarkColor: textPrimary,
+        selectedColor: mainButton,
+        checkmarkColor: Colors.white,
         side: WidgetStateBorderSide.resolveWith((states) =>
             states.contains(WidgetState.focused) && showFocus
                 ? focusSide
-                : const BorderSide(color: border)),
+                : states.contains(WidgetState.selected)
+                    ? const BorderSide(color: mainButton)
+                    : const BorderSide(color: border)),
         shape: const StadiumBorder(),
         labelStyle: TextStyle(
             fontFamily: body,
-            color: textPrimary,
+            color: chipInk,
             fontWeight: FontWeight.w500,
             fontSize: 13),
       ),

@@ -5,13 +5,13 @@ import 'focus_ring.dart';
 import 'gentle_reveal.dart';
 import 'hover_lift.dart';
 import 'lemon_motion.dart';
+import 'press_feedback.dart';
 
 /// Building blocks shared by the Flights, Hotels, Attractions and itinerary
 /// pages: photo banner with Lemon's tip, search card, how-to steps, results
 /// banner and hover cards.
 
 const _lemonArt = 'assets/images/lemon_avatar.png';
-const _chipSelected = Color(0xFF9EC2EA);
 
 /// Gives a trip page its own type: Outfit body text under Unbounded
 /// headings. Dialogs and pickers opened from inside inherit it too.
@@ -306,41 +306,29 @@ bool searchRowFits(BuildContext context, double width, double needed) =>
             .clamp(1.0, double.infinity);
 
 /// The main search action on Flights, Hotels and Attractions (DECISIONS 047):
-/// a sky blue rounded box with a soft blue shadow, Outfit extra bold, at
-/// least as tall as a [SearchField] so it lines up with the fields.
+/// a navy rounded box with a soft navy shadow and white Outfit extra bold
+/// (DECISIONS 089), at least as tall as a [SearchField] so it lines up with
+/// the fields.
 class SearchButton extends StatelessWidget {
   static const _radius = 18.0;
-  // rgba(110, 160, 220, .4), the mock's shadow.
-  static const _shadow = Color(0x666EA0DC);
   final String label;
   final VoidCallback? onPressed;
   const SearchButton({super.key, required this.label, required this.onPressed});
   @override
-  Widget build(BuildContext context) => DecoratedBox(
-      decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(_radius),
-          boxShadow: [
-            if (onPressed != null)
-              const BoxShadow(
-                  color: _shadow, blurRadius: 10, offset: Offset(0, 3))
-          ]),
+  Widget build(BuildContext context) => PressFeedback(
+      enabled: onPressed != null,
       child: ElevatedButton.icon(
           onPressed: onPressed,
           icon: const Icon(Icons.search_rounded, size: 20),
           label: Text(label),
           style: ElevatedButton.styleFrom(
-                  backgroundColor: AppTheme.cta,
-                  foregroundColor: AppTheme.ctaInk,
                   padding:
                       const EdgeInsets.symmetric(horizontal: 24, vertical: 18),
                   minimumSize: const Size(0, 66),
                   shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(_radius)),
                   textStyle: AppTheme.buttonText(size: 16))
-              .copyWith(
-                  side: AppTheme.focusOutline(),
-                  // The DecoratedBox draws this button's shadow.
-                  elevation: const WidgetStatePropertyAll(0))));
+              .copyWith(side: AppTheme.focusOutline())));
 }
 
 /// A labelled field box that glows on hover and highlights while focused.
@@ -531,10 +519,10 @@ class _CityChip extends StatelessWidget {
             child: FocusRing(
           borderRadius: BorderRadius.circular(999),
           child: Material(
-            color: selected ? AppTheme.skyBlue : AppTheme.surface,
+            color: selected ? AppTheme.mainButton : AppTheme.surface,
             shape: StadiumBorder(
                 side: BorderSide(
-                    color: selected ? _chipSelected : AppTheme.border,
+                    color: selected ? AppTheme.mainButton : AppTheme.border,
                     width: 1.5)),
             clipBehavior: Clip.antiAlias,
             child: InkWell(
@@ -556,8 +544,8 @@ class _CityChip extends StatelessWidget {
                               : null),
                       const SizedBox(width: 8),
                       Text(city,
-                          style: const TextStyle(
-                              color: AppTheme.textPrimary,
+                          style: TextStyle(
+                              color: selected ? Colors.white : AppTheme.textPrimary,
                               fontSize: 14,
                               fontWeight: FontWeight.w600)),
                     ]))),
@@ -757,7 +745,7 @@ class LemonPromptBand extends StatelessWidget {
                   style: const TextStyle(
                       color: AppTheme.sorbetInk, fontSize: 15.5)),
             ]);
-        final button = HoverLift(
+        final button = PressFeedback(
             child: ElevatedButton(
                 onPressed: onPressed,
                 style: planWithLemonStyle(

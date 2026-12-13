@@ -20,7 +20,7 @@ router = APIRouter(prefix="/lemon", tags=["lemon-ai"])
 # provider errors can echo prompts, trip details or upstream responses.
 _PLAN_FAILED = "Lemon couldn't build this itinerary right now. Please try again."
 _CHAT_FAILED = "Lemon had trouble understanding that. Please try again."
-_EDIT_FAILED = "Lemon couldn't change that day right now. Your plan is unchanged."
+_EDIT_FAILED = "Lemon had issues editing your plan. Your original plan is unchanged."
 # The spots lookup can take ~35 s for a big city (Wikidata); it keeps running
 # and caching after this, so a later request gets it at once.
 SPOTS_WAIT_SECONDS = 60.0

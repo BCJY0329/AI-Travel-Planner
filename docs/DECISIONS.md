@@ -927,3 +927,88 @@ The user approved the full plan ("go ahead").
 - Swap step ("unfound"): spots, Show me more, **Continue without it**, then the "Or type the name of another place below." line.
 
 **Not fixed:** if Geoapify itself returns nothing for a misspelt name, Lemon still can't find it.
+
+## 088 - Free text is open-ended: suggested replies, questions that don't block, spots on request (2026-12-12, in progress)
+
+**Reported (the user, 2026-12-12):** on the spots step Lemon asked "Any places you'd love to see…? Let me find some popular ones…" and showed her typing dots before the traveller had said anything, then sent a second, similar message with the list. More broadly, free text felt rigid: answer buttons under every question and a fixed order (hotel, then spots, then brief).
+
+**Decided with the user** (mockup https://claude.ai/artifact/2XojK7KndDb4yDFEAAXE7o, suggested-reply style B chosen):
+- **Text first, buttons optional.** In free text every question Lemon asks takes a typed answer. Answer buttons are replaced by **suggested replies**: 2–3 soft pale-blue pills (`ctaSoft` fill, navy words, deeper on hover/press) under her latest message, which go away once the traveller types. Tapping one sends its words through `handleUserInput`, exactly like typing them. Guided mode keeps its buttons. Real actions stay buttons: spot chips, Show me more, Generate my itinerary, Retry, View my itinerary, Plan another trip, tapping a brief item.
+- **Only required details are re-asked:** destination, which place (same-name options), dates, and a must-visit the map couldn't find. Nothing is planned while one is open; "let's go" then names what's missing.
+- **Detail questions are invitations.** The hotel and the spots are asked once each. If the traveller passes over one (answers something else), Lemon takes their message, uses the default (she picks the hotel; no must-visits) and moves on without asking again. The brief marks these "Default" and her brief message names them. An early "let's go"/"plan it" with only details left defaults them and shows the brief first; the plan still needs the brief to be confirmed.
+- **Spots: ask first, list on request (both modes).** One question ("Any places you'd love to see in X? 📍 Type them, or I can suggest some."), no dots, no list. "Suggest some" (or "any ideas?", "what's popular?", "not sure") shows the list; dots only if it's still loading. "You pick" skips the list: Lemon picks (waiting behind her dots for a list already on its way), then the brief, with no "any other spots?". If the traveller already chose spots, she asks "add a few of my own, or pick all of them myself?" (Add to mine / Pick them all; "Pick them all" removes theirs for good). Typed places work as before (084).
+- **Lemon says back what changed** on the brief ("Got it: 4 travelers and 5 to 9 March. 🎯"), from the fields that changed. **"Undo that"** right after a change restores the trip and drops that message from the transcript.
+
+**As built so far (frontend only; no backend change):**
+- `LemonChatController`: `suggestedReplies` (per state: hotel "You pick"; spots Suggest some / You pick / No thanks or That's all; Add to mine / Pick them all; same-name places; Swap it / Skip it; Show my plan / Stop here; Use this / Keep old; Switch to guided / Keep typing; Keep it as is), on-device regexes for each typed answer (`suggestWords`, `addToMineWords`, `pickAllWords`, `hotelToLemonWords`, `hotelYesWords`, `keepAsIsWords`, `keepTypingWords`, `useEditWords`, `keepEditWords`, `planGoWords`, `briefYesWords`, `undoWords`), `_typedGo`, `_defaultHotel` (also writes "Hotel: you pick" into the transcript before the latest user turn, so the backend, which asks while `hotel_choice` is null, stops asking), `_TripSnapshot` with `_describeChanges` and `_undoLast`. `_freeNext` now keeps the spots step whatever the list status (only "too broad" skips it); `_offerSpots` needs `_spotsRequested`; `_noSpotsOnStep`/`_leaveEmptySpotsStep` removed; `findingSpots` only after "Suggest some"; `isBusy` includes Lemon picking.
+- `lemon_chat_panel.dart`: the suggested-reply row (`SuggestedReply` in `chat_parts.dart`), hidden while typing; free text loses the destination-option, switch-offer, Keep it as is, hotel "Let Lemon pick", Swap/Continue, held-plan and Use this/Keep old buttons; the guided spots step shows Suggest some / Let Lemon pick / Skip for now, then Continue / Let Lemon pick, or Add to mine / Pick them all.
+
+**Tests (2026-12-13):** the existing widget tests are updated to this flow and about 15 new ones added; all pass (TESTING 2026-12-13, later). **On hold:** four questions to the user (TASKS 2026-12-13, later): which pills win when same-name places and the guided offer coincide, the hotel default after a failed check, a first-message "plan it" still asking the spots question, and the undo wording.
+
+**Not done yet:** 089 tests, backend phrasing tests (DECISIONS plan item C) not written, not seen in the running app. See TASKS 2026-12-12.
+
+## 089 - Buttons: navy main actions, pale partners, hover and press motion app-wide (2026-12-12)
+
+**Decided with the user** after comparing pastel (A), mid blue (B), navy (C), "C matched" (warm-grey frames) and two lighter navies in a live copy of the app: **plain C**. The pale main buttons blended into the cream page and nothing read as the main action.
+- **Main filled buttons:** navy `AppTheme.mainButton` `#23395B` with white words (11.6:1), hover `#2C4870`, pressed `#1A2C47`, navy-tinted shadow that deepens on hover (`mainFill()`, `quietOverlay`). Covers the theme's ElevatedButton, the `SearchButton` (Find Flights), the chat's send and date buttons, and Discover's "Explore places". Sand "Plan with Lemon" buttons stay sand.
+- **Partner buttons:** pale `ctaSoft` with navy words and no outline, a shade deeper on hover (`skyBlue`) and press (`cta`) (`partnerFill()`).
+- **Selected chips** (Quick routes, Popular cities, Lemon's spot/interest pills, other ChoiceChips via the chip theme): navy with white words (`chipInk`, `chipNote`); unselected stay white.
+- **Chat text box:** same pale-blue outline, 2.5 px (was 1.5) to sit with the navy send button.
+- **Motion:** `widgets/press_feedback.dart` `PressFeedback`: rises 1 px on hover (150 ms), shrinks to 97 % while pressed (100 ms), nothing moves when animations are off. On the chat's main buttons, search buttons, Discover and itinerary buttons and suggested replies (replacing `HoverLift` on buttons; city chips keep `HoverLift`).
+- Not taken: the warm-grey "matched" frames, the lighter navies. Dialog buttons get the colours but not the motion; the guided option cards (budget, pace) keep their pale selected state.
+
+## 090 - A minimalist itinerary start page; no luggage icon on "Plan with Lemon" (2026-12-13)
+
+**Asked (the user, 2026-12-13):** the luggage icon on the "Plan with Lemon" buttons looked out of place, and the itinerary page before a plan had too many cards, buttons and visuals; wanted something more minimal, not black and white.
+
+**Decided with the user** after a mockup of three options (https://claude.ai/artifact/3ATqwBsJcMpnwvyxHj2qGR): **option B, no card, centred**, plus Lemon's avatar pulsing with the same halo as her chat button.
+- The luggage icon is gone from Discover's "Plan a trip with Lemon" and the itinerary's "Plan with Lemon" (words only). A wider icon clean-up was mocked up too (https://claude.ai/artifact/1sbSrcwHn5TCTdmzgTbzSA) but not taken: the other icons stay.
+- `_PrePlan` in `itinerary_view.dart`: on the sand page's warm ground, centred, at most 760 px wide: Lemon's avatar (128 px, 104 px under 600 px; not floating) inside `PulseRing` with the chat button's settings (`accentLemon`, 4 px, spread .3; still when animations are off), the title, one line, the sand "Plan with Lemon" button, and one quiet line "Where · When · Who · Budget · What you love".
+- Removed: the sand hero card, the "MY ITINERARY" tag, the speech bubble, the five "What Lemon will ask" cards and the four coloured "Your days will appear here" placeholders.
+- **Then (the user saw it, same day):** the page looked empty below. Now the whole block is centred in the screen's height, and the quiet line is replaced by "What Lemon will ask" (from option C) as five steps in the order free text really asks: Where, When, Your hotel, Must-sees, The rest (who, budget, loves). At 860 px and wider they sit in one row split by thin lines; narrower, a list with a line under each. No cards; each number sits on a disc in the itinerary's day colours (blue, peach, sand, lilac, then blue), at the user's request so it isn't plain. The user saw this in the running app and approved it ("looks good now").
+
+## 091 - Working with subagents: Opus supervises, Sonnet builds, Haiku helps (2026-12-13)
+
+**Asked (the user, 2026-12-13):** subagents for updating the app, using at least three models: Opus, Sonnet and Haiku.
+
+**Decided with the user:** Opus is the supervisor. It takes in every task, question and discussion, turns them into complete, detailed instructions for the other two, and keeps checking their work.
+- **Supervisor = the main Claude Code session on Opus.** It isn't an agent file, because a subagent can't start other subagents. It settles design choices with the user first, writes each brief (goal, exact files, intended behaviour, DECISIONS references, what must not change, checks, report format), reviews each result against the `git diff` and re-run tests, sends corrections back, and only then reports to the user.
+- **`lemon-builder`** (`.claude/agents/lemon-builder.md`, Sonnet): code changes in `travel_backend/` and `travel_planner_frontend/`, with their tests.
+- **`lemon-helper`** (`.claude/agents/lemon-helper.md`, Haiku): lookups, full test suites and `flutter analyze`, mechanical edits spelled out in the brief, and drafts of `docs/` entries.
+- Both agent files repeat the binding rules from AGENTS.md. They must not read `.env` or keys, commit, push, install, or make live provider calls. They stay in the brief's scope, keep the user's uncommitted work, keep tests offline, and keep Dart and Pydantic models in step. They use a fixed report listing passed, failed and unrun checks separately and what wasn't verified. Project-only (inside the repo), not user-wide.
+- Written up in `CLAUDE.md` ("Supervisor workflow (subagents)") and pointed to from `AGENTS.md`. Uncommitted.
+
+## 092 - Database and sign-in: Supabase with Google sign-in (2026-12-13, agreed, not built)
+
+**Asked (the user, 2026-12-13):** a database, connected to Claude through MCP, with sign-in and auth handled at the same time.
+
+**Decided with the user:**
+- **Supabase** (Postgres) over SQLite (one machine only, no sign-in) and Firebase (built for Flutter talking directly to it, document store, lock-in). **Google sign-in** through Supabase Auth.
+- **Shape:** the Flutter app uses Supabase only to sign in (publishable key). The FastAPI backend checks the sign-in token against Supabase's public JWT keys and is the only part that touches the database (connection string in `travel_backend/.env`, Session pooler). Row Level Security on every table. Tests stay offline with a stand-in database.
+- **Claude's access:** the Supabase MCP server, `read_only=true` and scoped to the one project (`.mcp.json`). Tables come from SQL migration files in the repo that the user can read first.
+- **Saves, all three:** saved trips (itinerary, brief, hotel; a "My trips" list), the chat history behind each trip, and preferences (e.g. chat mode) synced across devices.
+- **Sign-in is optional:** the app works without an account as today; signing in is needed only to save and reopen.
+- **Web first** (port 5187); the Android deep link (`com.lemontrip.app://login-callback`) comes in a follow-up.
+- **Order:** after the 088 chat-flow tests are finished.
+- Setup steps for the user: `docs/SUPABASE_SETUP.md` (done by the user 2026-12-13). The full build plan, including new packages (which need approval), goes to the user before anything is built.
+- Build plan: `docs/SUPABASE_PLAN.md` (093).
+
+## 093 - Accounts and saved trips: the build plan (2026-12-13, plan agreed, not approved to build, on hold)
+
+**Asked (the user, 2026-12-13):** the full Supabase build plan from 092, for a go-ahead before anything is built. The plan is `docs/SUPABASE_PLAN.md`. Later the same day the user said to **hold the work until they're free**: nothing is built, no package is installed and no migration has been run.
+
+**Settled with the user (all in the plan, section 0):**
+- **Saving is manual:** a "Save trip" button (Save trip → Saved → Save changes), no autosave.
+- **Reopening a trip carries on with Lemon where it stopped:** the plan, brief, hotel and the chat (transcript, open question and its suggested replies) are restored, and edits through the chat keep working. Photos are never stored.
+- **Google sign-in only:** email sign-in turned off in the dashboard (still to do by the user), and the backend refuses tokens from other providers.
+- **Delete account later** (needs the `sb_secret` key); until then, deleting the user in the dashboard removes their trips.
+- **RLS locked, backend only:** RLS on with no policies, Data API roles (`anon`, `authenticated`) revoked. Only the backend, connected as the owner, reads or writes.
+- **Unsaved trip:** opening a saved trip over unsaved work asks first (Save / Don't save / Cancel). **Sign-out clears the screen**, asking "Save first?" if there are unsaved changes.
+- **50 saved trips per account**; at the limit, saving asks the traveller to delete one.
+- **Database packages (left to the supervisor):** psycopg 3 + PyJWT rather than SQLAlchemy (too much for ~7 queries) or `supabase-py` (Data API, needs policies and the secret key).
+
+**Design in the plan (proposed, not built):** two tables, `profiles` (chat mode) and `trips` (one row per trip with `brief`, `plan`, `chat` as JSONB and a `schema_version`), from a migration file the user runs in the SQL Editor. Backend: JWKS fetched with httpx and cached, ES256/RS256 only, `aud=authenticated`, issuer and Google-provider checks; routes `GET/PUT /account/preferences` and `GET/POST /trips`, `GET/PUT/DELETE /trips/{id}` (401, 404 for someone else's trip, 409 `trip_limit`, 413 over 1 MB, 503 `accounts_unavailable` when not configured). Existing routes stay open. Flutter: keys by `--dart-define` (none set means no account UI, the app as today); web sign-in leaves the page, so an open trip is kept on the device across the redirect and restored (and saved, if Save was pressed) on return. Last write wins between devices. UI from a mockup the user approves first. Tests offline: a test EC key pair as the JWKS, an in-memory store.
+
+**Packages proposed, approval still needed:** backend `psycopg[binary]==3.3.10`, `psycopg-pool==3.3.4`, `PyJWT[crypto]==2.15.1`, `cryptography==51.0.1`; Flutter `supabase_flutter: ^2.18.5` (installed Flutter 3.47.7 / Dart 3.13.5 meets its requirement). Versions as published on 2026-12-13.
+
+**Checked:** the Supabase MCP (read-only) reaches the project; `public` has no tables and there are no migrations. Nothing else was run.

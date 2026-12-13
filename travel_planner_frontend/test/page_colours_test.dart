@@ -13,6 +13,7 @@ import 'package:travel_planner_frontend/screens/views/itinerary_view.dart';
 import 'package:travel_planner_frontend/widgets/chat_bubble.dart';
 import 'package:travel_planner_frontend/widgets/lemon_bubble.dart';
 import 'package:travel_planner_frontend/widgets/lemon_chat_panel.dart';
+import 'package:travel_planner_frontend/widgets/lemon_motion.dart';
 import 'package:travel_planner_frontend/widgets/page_parts.dart';
 
 import 'lemon_redesign_test.dart' show FakeLemonApi;
@@ -26,6 +27,22 @@ Color? buttonFill(WidgetTester tester, String label) {
           matching: find.byWidgetPredicate((w) => w is ElevatedButton))
       .first);
   return button.style?.backgroundColor?.resolve({});
+}
+
+/// The fill the elevated button labelled [label] shows at rest: its own
+/// style first, then the theme's.
+Color? effectiveFill(WidgetTester tester, String label) {
+  final finder = find
+      .ancestor(
+          of: find.text(label),
+          matching: find.byWidgetPredicate((w) => w is ElevatedButton))
+      .first;
+  final own = tester.widget<ButtonStyleButton>(finder).style?.backgroundColor;
+  final theme = Theme.of(tester.element(finder))
+      .elevatedButtonTheme
+      .style
+      ?.backgroundColor;
+  return (own ?? theme)?.resolve({});
 }
 
 /// The search card's own width (SearchCard aligns it within the full row).
@@ -55,8 +72,8 @@ void main() {
         expect(
             find.byType(SearchButton), rounded ? findsOneWidget : findsNothing,
             reason: why);
-        expect(buttonFill(tester, label), rounded ? AppTheme.cta : isNull,
-            reason: why);
+        // DECISIONS 089: every main search button is navy.
+        expect(effectiveFill(tester, label), AppTheme.mainButton, reason: why);
         final style =
             DefaultTextStyle.of(tester.element(find.text(label))).style;
         // DECISIONS 056: every filled button label is Outfit 800.
@@ -358,8 +375,14 @@ void main() {
       await pumpAt(tester, width,
           ItineraryView(itinerary: null, onOpenLemon: () => opened++));
       expect(find.text('Your next adventure starts here'), findsOneWidget);
+      // Option B (DECISIONS 090): no cards or day placeholders; Lemon's
+      // five steps in the order free text asks, under a pulsing Lemon.
       expect(find.text('What Lemon will ask'), findsOneWidget);
-      expect(find.text('Budget'), findsOneWidget);
+      for (final step in ['Where', 'When', 'Your hotel', 'Must-sees', 'The rest']) {
+        expect(find.text(step), findsOneWidget);
+      }
+      expect(find.text('Your days will appear here'), findsNothing);
+      expect(find.byType(PulseRing), findsOneWidget);
       expect(buttonFill(tester, 'Plan with Lemon'), AppTheme.planButton);
       await tester.tap(find.text('Plan with Lemon'));
       expect(opened, 1);

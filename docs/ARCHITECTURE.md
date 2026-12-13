@@ -6,14 +6,16 @@ Current-state description, reconciled with source on 2026-10-17. FastAPI and Flu
 
 ## Backend
 
-`travel_backend/main.py` creates the app, enables development CORS, registers five routers, and exposes `/health`.
+`travel_backend/main.py` creates the app, enables development CORS, registers seven routers (weather, places, flights, hotels, lemon, photos, airports), and exposes `/health`.
 
 | Path relative to `travel_backend/` | Responsibility |
 |---|---|
-| `routers/weather.py` | OpenWeatherMap geocoding and forecast |
+| `routers/weather.py` | Shared geocoder (`_geocode_city`: Geoapify first, OpenWeatherMap only if Geoapify fails, DECISIONS 039) and the OpenWeatherMap forecast |
 | `routers/places.py` | Geoapify attractions using shared geocoding |
 | `routers/hotels.py` | Geoapify hotel locations using shared geocoding |
 | `routers/flights.py` | Duffel offer request and at most ten simplified offers |
+| `routers/airports.py` | `GET /airports/search`: Duffel place suggestions by name, else Duffel airports within 100 km of the geocoded place; at most three, cached 24 h (DECISIONS 037) |
+| `routers/photos.py` | `GET /photos/place`, `/photos/featured`, `/photos/image/{id}`: Pixabay country photos for banners and the Discover hero, searched per country, cached 24 h and served from the backend with credit (DECISIONS 035, 036) |
 | `routers/lemon.py` | Chat, plan, day-edit (`/lemon/edit`), popular-spots (`/lemon/spots`), photos/links (`/lemon/media`) and travel-between-stops (`/lemon/legs`) endpoints; provider failures mapped to 502 (spots, media and legs answer with a status instead) |
 | `services/travel_legs.py`, `models/legs.py` | Travel between a day's stops: Geoapify routing on foot, by car (taxi) and by approximated public transport; meals and free time bridged over; with the day's hotel, the trips out and back (DECISIONS 078); cached, 5 per second shared with the other Geoapify lookups (DECISIONS 074 A, 075) |
 | `services/hotel_pick.py` | The plan's hotel: Geoapify Places hotels near the must-visits, else the middle of the plan's confirmed places (2 / 5 / 10 km); the AI picks one of the 12 nearest and says why, else the nearest; up to 6 options, cached, never fails a plan (DECISIONS 078, 079) |
@@ -36,13 +38,31 @@ Current-state description, reconciled with source on 2026-10-17. FastAPI and Flu
 
 `travel_backend/.env.example` documents the supported settings with blank keys and source defaults. Local `.env` files must not be inspected or committed.
 
+## External services
+
+Every key is read from `travel_backend/.env` through `config.py`; `.env.example` lists them blank. Model names are defaults in `config.py` and can be changed there or in `.env`.
+
+| Service | Used for | Reached through |
+|---|---|---|
+| Groq | First AI provider for chat, plans, day edits, hotel picks and link captions (default `openai/gpt-oss-120b`, `GROQ_REASONING_EFFORT` default `low`); vision model (`GROQ_VISION_MODEL`) for places in photos | `openai` SDK, OpenAI-compatible endpoint |
+| Google Gemini | Second AI provider (default `gemini-3.6-flash`) | `google-genai` 0.3.0 |
+| OpenRouter | Third AI provider (default `openrouter/free`, which sends each request to a currently free model) | `openai` SDK |
+| Geoapify | Geocoding (shared, first choice), attractions, hotels, destination and must-visit checks, place lookups, routing between stops, Lemon's hotel pick and hotel check | `httpx` |
+| OpenWeatherMap | Forecast; geocoding fallback | `httpx` |
+| Duffel | Flight offers and airport suggestions (test mode) | `httpx` |
+| Wikidata | Popular-spot ranking by sitelinks (SPARQL); no key, User-Agent carries `WIKIDATA_CONTACT` | `httpx` |
+| Pixabay | Destination banner photos and the Discover hero slideshow | `httpx` |
+| YouTube / TikTok oEmbed, Open Graph | Link previews for `/lemon/media` (Instagram and Facebook never fetched) | `httpx` |
+
+Not used: Amadeus (`services/amadeus_client.py` is legacy), Google Maps/Places, and Claude or GPT through their own APIs (`claude` and `gpt` are not registered provider names).
+
 ## Frontend
 
 Paths below are relative to `travel_planner_frontend/`.
 
 - `lib/main.dart` creates `TravelPlannerApp` (titled LemonTrip). `lib/screens/home_screen.dart` owns navigation across Discover, Flights, Hotels, Attractions and Itinerary, the shared Lemon controller, and the chat panel size. Search tabs are created on first visit and keep their state afterward. Compact widths use a navigation menu; the desktop header scrolls horizontally when labels overflow.
 - `lib/config/app_theme.dart` defines palette, text styles, and central motion durations (200/300/400 ms) and curve. Motion is bypassed when the platform requests reduced animations. `lib/config/api_config.dart` chooses loopback or Android emulator addressing.
-- `lib/chat/lemon_chat_controller.dart` holds rendered messages, transcript, structured trip fields, and the latest itinerary, announced through a `ValueNotifier`. It sends `provider: auto`.
+- `lib/chat/lemon_chat_controller.dart` holds rendered messages, transcript, structured trip fields, and the latest itinerary, announced through a `ValueNotifier`. It sends `provider: auto`. In free text it also works out Lemon's suggested replies for the current question and reads their typed forms on the device (DECISIONS 088, in progress). `lib/widgets/press_feedback.dart` gives buttons their hover lift and press shrink (DECISIONS 089).
 - `lib/services/lemon_api_service.dart` posts chat (45 s timeout) and plan (25 s + 75 s per wave of windows, times 3 for `auto` because each provider may get a full turn; `planTimeoutFor`) requests, day edits (`editTimeoutFor`: 25 s + 75 s, × 3 for `auto`), popular-spot lookups (65 s; never throws) and travel legs per day (25 s; never throws). `lib/services/travel_api_service.dart` uses 15 s timeouts, preserves empty results, and propagates failures to Retry UI; there are no fictional travel-list fallbacks.
 - `lib/models/` maps backend JSON; hotel cards display only name/location and disclose unavailable price/rating/amenity details.
 - `lib/widgets/` contains the chat panel and launcher, avatar and brand mark, staged range calendar (`trip_date_dialog.dart`), map actions, and hover/reveal motion helpers.

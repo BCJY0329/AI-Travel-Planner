@@ -7,6 +7,7 @@ import 'package:travel_planner_frontend/models/chat_models.dart';
 import 'package:travel_planner_frontend/models/itinerary_models.dart';
 import 'package:travel_planner_frontend/services/chat_settings.dart';
 import 'package:travel_planner_frontend/services/lemon_api_service.dart';
+import 'package:travel_planner_frontend/widgets/chat_parts.dart';
 import 'package:travel_planner_frontend/widgets/lemon_chat_panel.dart';
 
 class QueueLemonApi extends LemonApiService {
@@ -105,6 +106,10 @@ LemonChatResult tokyo(
         intent: intent,
         nextField: 'confirm');
 
+/// The spots question is asked on every free-text trip (DECISIONS 088);
+/// "No thanks" ends the step, which brings the brief.
+Future<void> noSpots(LemonChatController c) => c.handleUserInput('No thanks');
+
 bool said(LemonChatController c, String text) =>
     c.messages.any((m) => m.text?.contains(text) == true);
 
@@ -163,6 +168,10 @@ void main() {
     await c.handleUserInput('4 days in Tokyo from Dec 3, we love ramen');
     expect(
         (c.destination, c.startDate, c.endDate), ('Tokyo', startIso, endIso));
+    // Lemon asks about places first, with no list yet (DECISIONS 088).
+    expect(c.nextField, 'must_visit');
+    expect(said(c, LemonChatController.spotsQuestion('Tokyo')), isTrue);
+    await noSpots(c);
     expect(c.nextField, 'confirm');
     expect(c.isDefaulted('travelers'), isTrue);
     expect(c.isDefaulted('budget_level'), isTrue);
@@ -191,6 +200,7 @@ void main() {
     addTearDown(c.dispose);
     await c.handleUserInput('Tokyo with my wife');
     expect(c.inferredFields, contains('travelers'));
+    await noSpots(c);
     expect(said(c, 'I assumed 2 travelers'), isTrue);
     await c.handleUserInput('mid budget please');
     expect((c.destination, c.travelers, c.budgetLevel), ('Tokyo', 2, 'medium'));
@@ -201,9 +211,41 @@ void main() {
     final c = free(api);
     addTearDown(c.dispose);
     await c.handleUserInput('Tokyo next month');
+    await noSpots(c);
+    expect(c.nextField, 'confirm');
     expect(api.planned, isNull);
     await c.handleUserInput('yes, plan it');
     expect(api.planned?.destination, 'Tokyo');
+  });
+
+  test("Typed let's go early shows the brief first and never plans past it",
+      () async {
+    final api = QueueLemonApi()..replies.add(tokyo());
+    final c = free(api);
+    addTearDown(c.dispose);
+    await c.handleUserInput('Tokyo next month');
+    expect(c.nextField, 'must_visit');
+    await c.handleUserInput("let's go");
+    expect(api.planned, isNull);
+    expect(c.nextField, 'confirm');
+    expect(said(c, 'show you your trip brief first'), isTrue);
+    // The spots question was passed over: no must-visits, marked Default.
+    expect(c.mustVisit, isEmpty);
+    await c.handleUserInput("let's go");
+    expect(api.planned?.destination, 'Tokyo');
+  });
+
+  test("Typed let's go names what is still missing", () async {
+    final api = QueueLemonApi()
+      ..replies.add(LemonChatResult(
+          reply: 'Tokyo, nice!', destination: 'Tokyo', nextField: 'dates'));
+    final c = free(api);
+    addTearDown(c.dispose);
+    await c.handleUserInput('Tokyo');
+    await c.handleUserInput("let's go");
+    expect(said(c, 'I still need your travel dates first'), isTrue);
+    expect(api.planned, isNull);
+    expect(c.nextField, 'dates');
   });
 
   test('Rejected messages leave the trip and the history alone', () async {
@@ -316,10 +358,36 @@ void main() {
     expect(api.chats, 1);
     expect(c.destination, 'Paris, France');
     expect(c.destinationOptions, isEmpty);
-    // The spots step while Lemon looks; none found, so the brief (084).
+    // Lemon asks about places before the brief, whatever the list holds
+    // (DECISIONS 088); no list until the traveller asks.
     expect(c.nextField, 'must_visit');
     await pumpEventQueue();
+    expect(c.nextField, 'must_visit');
+    expect(said(c, LemonChatController.spotsQuestion('Paris, France')), isTrue);
+    await noSpots(c);
     expect(c.nextField, 'confirm');
+  });
+
+  test('A same-name place can be answered by typing it, with no call',
+      () async {
+    final api = QueueLemonApi()
+      ..replies.add(LemonChatResult(
+          reply: 'Which Paris?',
+          startDate: startIso,
+          endDate: endIso,
+          hotelChoice: 'lemon',
+          destinationStatus: 'ambiguous',
+          destinationOptions: ['Paris, France', 'Paris, Texas, United States'],
+          nextField: 'destination'));
+    final c = free(api);
+    addTearDown(c.dispose);
+    await c.handleUserInput('Paris for 4 days');
+    expect(c.suggestedReplies,
+        ['Paris, France', 'Paris, Texas, United States']);
+    await c.handleUserInput('paris, texas, united states');
+    expect(api.chats, 1);
+    expect(c.destination, 'Paris, Texas, United States');
+    expect(c.destinationOptions, isEmpty);
   });
 
   test('Guided mode also offers choices for an ambiguous place', () async {
@@ -365,6 +433,12 @@ void main() {
     await tester.enterText(find.byType(TextField), 'Tokyo with my wife');
     await tester.testTextInput.receiveAction(TextInputAction.send);
     await tester.pumpAndSettle();
+    // The spots question comes first: a suggested reply, not a button
+    // (DECISIONS 088). Tapping it sends its words.
+    expect(find.byType(SuggestedReply), findsWidgets);
+    await tester.tap(find.widgetWithText(SuggestedReply, 'No thanks'));
+    await tester.pumpAndSettle();
+    expect(c.nextField, 'confirm');
     expect(find.text('Assumed'), findsOneWidget);
     // Travelers, budget, pace and must-visit (DECISIONS 069).
     expect(find.text('Default'), findsNWidgets(4));
@@ -378,7 +452,7 @@ void main() {
     await tester.tap(find.bySemanticsLabel('Change travelers'));
     await tester.pumpAndSettle();
     expect(c.editingField, 'travelers');
-    expect(find.text('Keep it as is'), findsOneWidget);
+    expect(find.widgetWithText(SuggestedReply, 'Keep it as is'), findsOneWidget);
     await tester.enterText(
         find.widgetWithText(TextField, 'Number of travelers'), '3');
     await tester.ensureVisible(find.text('Continue'));
@@ -390,7 +464,8 @@ void main() {
   });
 
   for (final width in [360.0, 800.0, 1440.0]) {
-    testWidgets('Free mode offer and choices fit at $width', (tester) async {
+    testWidgets('Free mode same-name places are replies, and fit at $width',
+        (tester) async {
       final api = QueueLemonApi()
         ..replies.add(LemonChatResult(
             reply: 'Which one?',
@@ -399,7 +474,6 @@ void main() {
               'Portland, Oregon, United States',
               'Portland, Maine, United States'
             ],
-            fallbackUsed: true,
             nextField: 'destination'));
       final c = free(api);
       addTearDown(c.dispose);
@@ -407,11 +481,50 @@ void main() {
       await tester.enterText(find.byType(TextField), 'Portland');
       await tester.testTextInput.receiveAction(TextInputAction.send);
       await tester.pumpAndSettle();
-      expect(find.text('Portland, Maine, United States'), findsOneWidget);
-      expect(find.text('Switch to guided'), findsOneWidget);
-      expect(find.text('Keep typing'), findsOneWidget);
+      expect(
+          find.widgetWithText(SuggestedReply, 'Portland, Maine, United States'),
+          findsOneWidget);
+      expect(
+          find.widgetWithText(
+              SuggestedReply, 'Portland, Oregon, United States'),
+          findsOneWidget);
       expect(find.byType(TextField), findsOneWidget);
       expect(tester.takeException(), isNull);
+      // Typing hides the replies; tapping one sends it with no model call.
+      await tester.enterText(find.byType(TextField), 'x');
+      await tester.pumpAndSettle();
+      expect(find.byType(SuggestedReply), findsNothing);
+      await tester.enterText(find.byType(TextField), '');
+      await tester.pumpAndSettle();
+      await tester.tap(
+          find.widgetWithText(SuggestedReply, 'Portland, Maine, United States'));
+      await tester.pumpAndSettle();
+      expect(c.destination, 'Portland, Maine, United States');
+      expect(api.chats, 1);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Free mode switch offer fits at $width', (tester) async {
+      final api = QueueLemonApi()
+        ..replies.add(LemonChatResult(
+            reply: 'Hmm, where to?',
+            fallbackUsed: true,
+            nextField: 'destination'));
+      final c = free(api);
+      addTearDown(c.dispose);
+      await pumpPanel(tester, c, width: width);
+      await tester.enterText(find.byType(TextField), 'somewhere');
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(SuggestedReply, 'Switch to guided'),
+          findsOneWidget);
+      expect(find.widgetWithText(SuggestedReply, 'Keep typing'), findsOneWidget);
+      expect(find.byType(TextField), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.widgetWithText(SuggestedReply, 'Keep typing'));
+      await tester.pumpAndSettle();
+      expect(c.switchOffer, isNull);
+      expect(c.mode, ChatMode.free);
     });
   }
 }
